@@ -1,0 +1,218 @@
+export const TZ='America/Bogota';
+export const CATEGORIES=['Administración','Cartera y cobros','Finanzas','Jurídico','Oficina','Servicios e inmuebles','Otros'];
+export const FREQUENCIES={monthly:'Mensual',weekly:'Semanal',daily:'Diaria (laboral)',once:'Una vez'};
+export const dateKey=d=>d.toISOString().slice(0,10);
+export const parseDate=s=>new Date(s+'T12:00:00Z');
+export const addDays=(s,n)=>{const d=parseDate(s);d.setUTCDate(d.getUTCDate()+n);return dateKey(d)};
+export const weekday=s=>parseDate(s).getUTCDay();
+export const daysInMonth=(y,m)=>new Date(Date.UTC(y,m,0)).getUTCDate();
+export const monthKey=s=>s.slice(0,7);
+export const shiftMonth=(m,n)=>{let [y,mo]=m.split('-').map(Number);return dateKey(new Date(Date.UTC(y,mo-1+n,1))).slice(0,7)};
+export const dateOf=(m,d)=>m+'-'+String(d).padStart(2,'0');
+export function todayBogota(ms=Date.now()){return new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms))}
+export const validDate=s=>typeof s==='string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(parseDate(s)) && dateKey(parseDate(s))===s;
+export const validMonth=s=>typeof s==='string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+export const displayDate=s=>s?String(s).slice(0,10).split('-').reverse().join('/'):'—';
+export const timeLabel=ms=>ms?new Intl.DateTimeFormat('es-CO',{timeZone:TZ,dateStyle:'short',timeStyle:'short'}).format(new Date(ms)):'—';
+function easter(y){const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),n=Math.floor((h+l-7*m+114)/31),p=(h+l-7*m+114)%31+1;return dateOf(y+'-'+String(n).padStart(2,'0'),p)}
+const monday=s=>addDays(s,(8-weekday(s))%7);
+const cache=new Map();
+export function holidays(y){
+ if(cache.has(y))return cache.get(y);
+ const h=new Map(),put=(s,n)=>h.set(s,h.has(s)?h.get(s)+' / '+n:n), fixed={'01-01':'Año Nuevo','05-01':'Día del Trabajo','07-20':'Independencia','08-07':'Batalla de Boyacá','12-08':'Inmaculada Concepción','12-25':'Navidad'}, moved={'01-06':'Reyes Magos','03-19':'San José','06-29':'San Pedro y San Pablo','08-15':'Asunción','10-12':'Día de la Diversidad Étnica y Cultural','11-01':'Todos los Santos','11-11':'Independencia de Cartagena'};
+ for(const [k,v] of Object.entries(fixed))put(y+'-'+k,v);
+ for(const [k,v] of Object.entries(moved))put(monday(y+'-'+k),v);
+ const es=easter(y);put(addDays(es,-3),'Jueves Santo');put(addDays(es,-2),'Viernes Santo');put(addDays(es,43),'Ascensión');put(addDays(es,64),'Corpus Christi');put(addDays(es,71),'Sagrado Corazón');
+ cache.set(y,h);return h
+}
+export function holidayName(s){return holidays(Number(s.slice(0,4))).get(s)||''}
+export function isWorkday(s,extra=[]){return weekday(s)!==0&&!holidayName(s)&&!extra.includes(s)}
+export function previousWorkday(s,extra=[]){let i=0;while(!isWorkday(s,extra)){s=addDays(s,-1);if(++i>370)throw Error('Calendario sin día laboral disponible')}return s}
+export function nextWorkday(s,extra=[]){let i=0;while(!isWorkday(s,extra)){s=addDays(s,1);if(++i>370)throw Error('Calendario sin día laboral disponible')}return s}
+export function workDelay(due,end,extra=[]){if(!due||!end||end<=due)return 0;let n=0;for(let d=addDays(due,1);d<=end;d=addDays(d,1))if(isWorkday(d,extra))n++;return n}
+export function nominalDates(t,m){
+ if(!t.active||t.startMonth&&m<t.startMonth)return [];
+ const [y,mo]=m.split('-').map(Number), n=daysInMonth(y,mo);
+ if(t.frequency==='once')return monthKey(t.date||'')===m?[t.date]:[];
+ if(t.frequency==='monthly')return [dateOf(m,Math.min(t.day,n))];
+ const res=[];for(let d=1;d<=n;d++){const s=dateOf(m,d);if(t.frequency==='daily'?isWorkday(s):t.weekdays.includes(weekday(s)))res.push(s)}return res
+}
+export function makeTask(t,nominal,extra=[]){
+ return {id:t.id+'_'+nominal,templateId:t.id,period:monthKey(nominal),nominalDate:nominal,dueDate:previousWorkday(nominal,extra),calendarExtra:[...extra],title:t.title,description:t.description,category:t.category,priority:t.priority,assigneeId:t.assigneeId,reviewRequired:t.reviewRequired,version:t.version||1,status:'pending',execution:null,review:null,history:[]};
+}
+export function taskStatus(t,now,extra=[]){
+ if(t.status==='cancelled')return 'cancelled';
+ if(t.status==='pending'||t.status==='returned')return t.dueDate<now&&workDelay(t.dueDate,now,extra)>0?'late':t.dueDate<=now?'due':'upcoming';
+ if(t.status==='doneAdmin')return 'intervention';
+ if(t.status==='awaitingReview')return 'review';
+ return 'done'
+}
+export const openTask=t=>t.status==='pending'||t.status==='returned';
+export function effectiveDate(t,now,extra=[]){return openTask(t)&&t.dueDate<now?nextWorkday(now,extra):t.dueDate}
+export function taskDelay(t,now,extra=[]){return openTask(t)?workDelay(t.dueDate,now,extra):t.execution?.delayDays||0}
+export function validateTemplate(raw,assignees,now,id,version=1){
+ const title=String(raw.title||'').trim(),description=String(raw.description||'').trim(),frequency=raw.frequency,day=Number(raw.day),date=String(raw.date||''),weekdays=[...new Set((Array.isArray(raw.weekdays)?raw.weekdays:[]).map(Number))].sort();
+ if(!title||title.length>500||description.length>3000)throw Error('Nombre obligatorio (máximo 500 caracteres) / descripción máxima de 3000.');
+ if(!Object.hasOwn(FREQUENCIES,frequency))throw Error('Frecuencia no válida.');
+ if(!assignees.includes(raw.assigneeId))throw Error('El responsable no existe o no está activo.');
+ if(!CATEGORIES.includes(raw.category))throw Error('Categoría no válida.');
+ if(!['Normal','Alta','Urgente'].includes(raw.priority))throw Error('Prioridad inválida.');
+ if(frequency==='monthly'&&(!Number.isInteger(day)||day<1||day>31))throw Error('Indique un día entre 1 y 31.');
+ if(frequency==='weekly'&&(!weekdays.length||weekdays.some(d=>!Number.isInteger(d)||d<1||d>6)))throw Error('Seleccione de lunes a sábado.');
+ if(frequency==='once'&&(!validDate(date)||date<now))throw Error('Indique una fecha actual o futura.');
+ return {id,title,description,category:raw.category,priority:raw.priority,assigneeId:raw.assigneeId,frequency,day:frequency==='monthly'?day:1,weekdays:frequency==='weekly'?weekdays:[],date:frequency==='once'?date:'',active:raw.active!==false,reviewRequired:raw.reviewRequired!==false,startMonth:monthKey(now),startDate:now,version}
+}
+export function reconcileTemplate(t,months,existing,now,extra=[]){
+ const map=new Map(existing.map(x=>[x.id,x])), changes=[];
+ for(const month of months){
+  const expected=new Map(nominalDates(t,month).map(n=>[t.id+'_'+n,makeTask(t,n,extra)]));
+  for(const [id,fresh] of expected){
+   if(t.startDate&&fresh.nominalDate<t.startDate&&!map.has(id))continue;
+   const old=map.get(id);
+   if(old?.assigneeOverride){fresh.assigneeId=old.assigneeId;fresh.assigneeOverride=true}
+   if(!old){changes.push(fresh);continue}
+   if((old.status==='pending'||old.status==='cancelled')&&old.dueDate>=now&&old.version!==fresh.version&&!old.history.some(x=>x.action==='completed')){
+    changes.push({...fresh,history:[...old.history,{action:'templateUpdated',at:null,actor:'Sistema',...(old.assigneeId!==fresh.assigneeId?{fromAssigneeId:old.assigneeId,toAssigneeId:fresh.assigneeId,note:'Responsable actualizado en la tarea base'}:{})}]})
+   }
+  }
+  for(const old of existing)if(old.period===month&&!expected.has(old.id)&&old.status==='pending'&&old.dueDate>=now&&!old.history.some(x=>x.action==='completed'))changes.push({...old,status:'cancelled',history:[...old.history,{action:'cancelled',at:null,actor:'Sistema'}]});
+ }
+ return changes;
+}
+export function applyAction(original,action,actor,ms,note='',extra=[]){
+ const t=structuredClone(original),day=todayBogota(ms),admin=actor.role==='admin';
+ if(actor.active===false)throw Error('Cuenta desactivada.');
+ if(!admin&&actor.id!==t.assigneeId)throw Error('No tienes acceso a esta tarea.');
+ if(!['complete','approve','return'].includes(action))throw Error('Acción no válida.');
+ note=String(note||'').trim();if(note.length>3000)throw Error('Observación demasiado larga.');
+ const evt={action:'',actorId:actor.id,actor:actor.name,at:ms,note};
+ if(action==='complete'){
+  if(!openTask(t))throw Error('La tarea ya fue ejecutada o no está disponible.');
+  if(t.dueDate>day)throw Error('Esta tarea aún no está programada para hoy.');
+  t.execution={actorId:actor.id,actor:actor.name,role:actor.role,at:ms,date:day,delayDays:workDelay(t.dueDate,day,extra),note};
+  t.review=null;t.status=admin?'doneAdmin':t.reviewRequired?'awaitingReview':'doneWorker';evt.action='completed';evt.execution={...t.execution};
+ }else{
+  if(!admin)throw Error('Solo el administrador puede revisar.');
+  if(t.status!=='awaitingReview')throw Error('La tarea no espera revisión.');
+  if(action==='return'&&!note)throw Error('Indique el motivo de devolución.');
+  if(action==='approve'){t.status='doneWorker';t.review={actorId:actor.id,actor:actor.name,at:ms,note};evt.action='approved'}
+  else{t.status='returned';t.review=null;t.execution=null;evt.action='returned'}
+ }
+ t.history.push(evt);return t;
+}
+export function summary(tasks,now,extra=[]){
+ let total=0,ontime=0,late=0,admin=0,pending=0,overdue=0,review=0,future=0;
+ for(const t of tasks){if(t.status==='cancelled')continue;total++;if(t.status==='doneAdmin')admin++;else if(t.status==='doneWorker'){if(t.execution.delayDays>0)late++;else ontime++}else if(t.status==='awaitingReview')review++;else if(t.dueDate>now)future++;else{pending++;if(taskDelay(t,now,extra)>0)overdue++}}
+ return {total,ontime,late,admin,pending,overdue,review,future,rate:total-future>0?Math.round(100*(ontime+late)/(total-future)):0}
+}
+
+// Individual reminders and user administration. Roles are deliberately not editable from the client.
+export const REMINDER_TIMES=Array.from({length:96},(_,i)=>String(Math.floor(i/4)).padStart(2,'0')+':'+String((i%4)*15).padStart(2,'0'));
+export function defaultReminders(role='worker'){
+ return {enabled:true,times:['08:00','14:00'],due:role==='worker',overdue:role==='worker',upcoming:role==='worker',leadDays:1,review:role==='admin'};
+}
+export function validReminderTime(s){return typeof s==='string'&&REMINDER_TIMES.includes(s)}
+export function normalizeReminders(raw,role='worker'){
+ const defaults=defaultReminders(role);
+ if(!raw||typeof raw!=='object')return defaults;
+ const times=Array.isArray(raw.times)?[...new Set(raw.times.filter(validReminderTime))].sort().slice(0,4):defaults.times;
+ const lead=Number(raw.leadDays);
+ return {enabled:typeof raw.enabled==='boolean'?raw.enabled:defaults.enabled,times:times.length?times:defaults.times,due:typeof raw.due==='boolean'?raw.due:defaults.due,overdue:typeof raw.overdue==='boolean'?raw.overdue:defaults.overdue,upcoming:typeof raw.upcoming==='boolean'?raw.upcoming:defaults.upcoming,leadDays:Number.isInteger(lead)&&lead>=1&&lead<=7?lead:defaults.leadDays,review:role==='admin'&& (typeof raw.review==='boolean'?raw.review:defaults.review)}
+}
+export function validateReminders(raw,role='worker'){
+ if(!raw||typeof raw!=='object')throw Error('Configura los recordatorios.');
+ if(typeof raw.enabled!=='boolean'||!Array.isArray(raw.times)||raw.times.length<1||raw.times.length>4||raw.times.some(t=>!validReminderTime(t))||new Set(raw.times).size!==raw.times.length)throw Error('Elige de uno a cuatro horarios distintos en intervalos de 15 minutos.');
+ if(!Number.isInteger(Number(raw.leadDays))||Number(raw.leadDays)<1||Number(raw.leadDays)>7)throw Error('La anticipación debe ser de 1 a 7 días laborales.');
+ for(const key of ['due','overdue','upcoming','review'])if(typeof raw[key]!=='boolean')throw Error('Configuración de avisos inválida.');
+ const settings=normalizeReminders(raw,role);
+ if(settings.enabled&&!(settings.due||settings.overdue||settings.upcoming||settings.review))throw Error('Selecciona al menos un tipo de recordatorio.');
+ return settings;
+}
+export function validateMember(raw,existing=null){
+ const name=String(raw?.name||'').trim(),email=String(existing?.email||raw?.email||'').trim().toLowerCase(),role=existing?.role||'worker';
+ if(!name||name.length>100)throw Error('Escribe un nombre de hasta 100 caracteres.');
+ if(!['admin','worker'].includes(role))throw Error('Rol inválido.');
+ if((!existing||email)&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254))throw Error('Escribe un correo electrónico válido.');
+ if(existing?.email&&raw.email&&String(raw.email).trim().toLowerCase()!==email)throw Error('El correo de acceso no se modifica desde este formulario.');
+ return {name,email,role,active:existing?existing.active===true:true,reminders:validateReminders(raw.reminders,role)};
+}
+export const clockBogota=(ms=Date.now())=>new Intl.DateTimeFormat('en-GB',{timeZone:TZ,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(ms));
+export const reminderKey=(day,time)=>day+'_'+time.replace(':','');
+export const reminderSlot=(ms=Date.now())=>{const [h,m]=clockBogota(ms).split(':').map(Number);return String(h).padStart(2,'0')+':'+String(Math.floor(m/15)*15).padStart(2,'0')};
+export function reminderSummary(member,tasks,day,extra=[]){
+ const settings=normalizeReminders(member.reminders,member.role);
+ const counts={due:0,overdue:0,upcoming:0,review:0};
+ if(!member.active||!settings.enabled||!isWorkday(day,extra))return counts;
+ for(const t of tasks){
+  if(member.role!=='admin'&&t.assigneeId!==member.id)continue;
+  if(t.status==='awaitingReview'){if(settings.review&&member.role==='admin')counts.review++;continue}
+  if(!openTask(t))continue;
+  if(t.dueDate===day&&settings.due)counts.due++;
+  else if(t.dueDate<day&&settings.overdue)counts.overdue++;
+  else if(t.dueDate>day&&settings.upcoming&&workDelay(day,t.dueDate,extra)<=settings.leadDays)counts.upcoming++;
+ }
+ return counts;
+}
+export function reminderSlots(member,day,until,extra=[]){
+ const p=normalizeReminders(member.reminders,member.role);
+ if(!p.enabled||!member.active||!isWorkday(day,extra))return [];
+ return p.times.filter(time=>time<=until)
+}
+export function buildReminder(member,tasks,day,time,at,extra=[]){
+ if(!validReminderTime(time)||!reminderSlots(member,day,time,extra).includes(time))return null;
+ const counts=reminderSummary(member,tasks,day,extra),total=Object.values(counts).reduce((a,b)=>a+b,0);
+ return total?{id:reminderKey(day,time),memberId:member.id,day,time,scheduledAt:Date.parse(day+'T'+time+':00-05:00'),createdAt:at,counts,total,readAt:null}:null;
+}
+export function reassignTask(task,target,actor,at,templateVersion=task.version){
+ if(actor.role!=='admin'||!actor.active)throw Error('Solo el administrador puede reasignar actividades.');
+ if(!target||target.role!=='worker'||!target.active)throw Error('Selecciona un colaborador activo.');
+ if(!openTask(task))throw Error('Solo se pueden reasignar actividades pendientes o devueltas.');
+ if(task.assigneeId===target.id)return structuredClone(task);
+ const old=task.assigneeId;
+ return {...structuredClone(task),assigneeId:target.id,assigneeOverride:true,version:templateVersion,history:[...task.history,{action:'reassigned',actorId:actor.id,actor:actor.name,at,fromAssigneeId:old,toAssigneeId:target.id,note:'Reasignada a '+target.name}]};
+}
+export function planTransfer(from,target,actor,templates,tasks,at){
+ if(actor.role!=='admin'||!actor.active)throw Error('Solo el administrador puede reasignar.');
+ if(!from||from.role!=='worker'||!target||target.role!=='worker'||!target.active||from.id===target.id)throw Error('Selecciona un colaborador de destino activo y diferente.');
+ const bases=templates.filter(t=>t.assigneeId===from.id&&t.active).map(t=>({...t,assigneeId:target.id,version:(t.version||1)+1,updatedAt:at,updatedBy:actor.id}));
+ const versions=new Map(bases.map(t=>[t.id,t.version]));
+ const pending=tasks.filter(t=>t.assigneeId===from.id&&openTask(t)).map(t=>({...reassignTask(t,target,actor,at,versions.get(t.templateId)??t.version),assigneeOverride:!versions.has(t.templateId)}));
+ return {bases,pending}
+}
+export function blockingAssignments(memberId,templates,tasks){
+ return {bases:templates.filter(t=>t.assigneeId===memberId&&t.active).length,pending:tasks.filter(t=>t.assigneeId===memberId&&openTask(t)).length}
+}
+
+// Spark: worker completion uses the verified server timestamp, not a user-provided date.
+export function hydrateTask(raw,extra=[]){
+ const t={...raw,history:[...(raw.history||[])]};
+ if(t.execution){
+  const e={...t.execution},at=typeof e.at==='number'?e.at:e.at?.toMillis?.();
+  if(Number.isFinite(at)){
+   e.at=at;e.date=e.date||todayBogota(at);e.delayDays=Number.isInteger(e.delayDays)?e.delayDays:workDelay(t.dueDate,e.date,t.calendarExtra||extra);t.execution=e;
+   if(!t.history.some(h=>h.action==='completed'&&h.execution?.at===at&&h.actorId===e.actorId))
+    t.history.push({action:'completed',actorId:e.actorId,actor:e.actor,at,note:e.note||'',execution:{...e}});
+  }
+ }
+ return t;
+}
+export const dueStartMs=day=>Date.parse(day+'T00:00:00-05:00');
+export function localReminderPlan(member,tasks,instant=Date.now(),extra=[],limit=60){
+ if(!member?.active)return [];
+ const p=normalizeReminders(member.reminders,member.role);
+ if(!p.enabled)return [];
+ const start=todayBogota(instant),result=[];
+ for(let i=0;i<45&&result.length<limit;i++){
+  const day=addDays(start,i);if(!isWorkday(day,extra))continue;
+  for(const slot of p.times){
+   const at=Date.parse(day+'T'+slot+':00-05:00');
+   if(at<=instant)continue;
+   const count=reminderSummary(member,tasks,day,extra);
+   if(!Object.values(count).some(n=>n>0))continue;
+   const number=Number(day.replaceAll('-',''))*100+Number(slot.slice(0,2))*4+Number(slot.slice(3))/15;
+   // Deterministic signed 31-bit identifier; YYYYMMDD*100 remains within 2.1 billion until 2147.
+   result.push({id:number,at,day,time:slot});if(result.length>=limit)break;
+  }
+ }
+ return result;
+}
