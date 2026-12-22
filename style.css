@@ -66,7 +66,7 @@
 .base-calendar-detail-row{grid-template-columns:minmax(0,1fr) 125px auto}
 @media(max-width:720px){.base-calendar-content{padding:8px}.base-calendar{min-width:980px}.calendar .base-day-cell{min-height:125px;overflow:visible;padding:6px}.base-cal-meta{font-size:10px}.base-calendar-detail-row{grid-template-columns:minmax(0,1fr) auto}.base-calendar-toolbar h2{font-size:16px}.base-calendar-detail-row .task-actions{max-width:none}}
 
-/* V1.5 — more width for task titles, vertical actions */
+/* V1.6 — more width for task titles, vertical actions */
 .panel{min-width:0;container-type:inline-size}
 .task-row:not(.base-calendar-detail-row){grid-template-columns:minmax(0,1fr) minmax(80px,100px) minmax(75px,99px) 82px;gap:9px}
 .task-row .task-actions{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:5px;max-width:none;min-width:0}
@@ -87,3 +87,17 @@
 .selected-date{display:inline-flex;align-items:center;gap:5px;margin:3px;padding:4px 7px;background:#e2eee5;border-radius:6px;color:#23533d;font-size:12px}
 .remove-specific{background:transparent;border:0;color:#a63a33;font-size:15px;padding:0 2px}
 .base-duration{background:#e3f0f1;border-color:#398a92;color:#225d64}
+
+/* Selector múltiple de fechas dentro de un periodo */
+.field[hidden],.duration-box [hidden]{display:none!important}
+#durationPicker{border:1px solid var(--line,#dce5df);border-radius:10px;padding:12px;background:var(--surface,#fff);max-width:430px}
+.picker-nav{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;text-transform:capitalize}
+.picker-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;text-align:center}
+.picker-dow{font-size:11px;font-weight:600;color:#61736c;padding:4px 0}
+.picker-day{font:inherit;min-height:35px;border:1px solid #dce5df;border-radius:7px;background:#fff;color:#173b31;cursor:pointer;display:grid;place-items:center}
+.picker-day.nonwork{background:#f4f1ed;color:#986a50}
+.picker-day.selected{background:#20634f;color:white;border-color:#20634f;font-weight:700}
+.picker-day:disabled{opacity:.34;cursor:default}
+.picker-day:focus-visible{outline:2px solid #20634f;outline-offset:2px}
+.picker-summary{font-size:12px;margin:10px 0 0}
+#durationDateList{margin:10px 0;max-height:125px;overflow:auto}

@@ -33,7 +33,7 @@ export function workDelay(due,end,extra=[]){if(!due||!end||end<=due)return 0;let
 // A bounded activity follows the standard advance rule, but never leaves its selected duration.
 export function plannedDueDate(t,nominal,extra=[]){
  const due=previousWorkday(nominal,extra);
- if(t.frequency!=='duration')return due;
+ if(t.frequency!=='duration')return t.startExplicit&&validDate(t.startDate)&&due<t.startDate?nextWorkday(t.startDate,extra):due;
  if(!validDate(t.durationStart)||!validDate(t.durationEnd)||nominal<t.durationStart||nominal>t.durationEnd)return null;
  const adjusted=due<t.durationStart?nextWorkday(t.durationStart,extra):due;
  return adjusted<=t.durationEnd?adjusted:null;
@@ -41,8 +41,8 @@ export function plannedDueDate(t,nominal,extra=[]){
 export function nominalDates(t,m,extra=[]){
  if(t.archived||!t.active||t.startMonth&&m<t.startMonth)return [];
  const [y,mo]=m.split('-').map(Number), n=daysInMonth(y,mo);
- if(t.frequency==='once')return monthKey(t.date||'')===m?[t.date]:[];
- if(t.frequency==='monthly')return [dateOf(m,Math.min(t.day,n))];
+ if(t.frequency==='once')return monthKey(t.date||'')===m&&(!t.startExplicit||t.date>=t.startDate)?[t.date]:[];
+ if(t.frequency==='monthly'){const date=dateOf(m,Math.min(t.day,n));return t.startExplicit&&date<t.startDate?[]:[date]}
  if(t.frequency==='duration'){
   if(!validDate(t.durationStart)||!validDate(t.durationEnd)||t.durationStart>t.durationEnd)return [];
   const first=dateOf(m,1),last=dateOf(m,n),start=t.durationStart>first?t.durationStart:first,end=t.durationEnd<last?t.durationEnd:last;
@@ -50,12 +50,12 @@ export function nominalDates(t,m,extra=[]){
   const mode=t.durationMode,anchor=addDays(t.durationStart,-((weekday(t.durationStart)+6)%7)),res=[];
   for(let date=start;date<=end;date=addDays(date,1)){
    const week=Math.floor((parseDate(date)-parseDate(anchor))/604800000);
-   const matches=mode==='daily'?isWorkday(date,extra):mode==='weekly'?Array.isArray(t.weekdays)&&t.weekdays.includes(weekday(date))&&week%Number(t.weekInterval||1)===0:mode==='dates'&&Array.isArray(t.durationDates)&&t.durationDates.includes(date);
+   const matches=mode==='daily'?isWorkday(date,extra):mode==='weekly'?Array.isArray(t.weekdays)&&t.weekdays.includes(weekday(date))&&week%Number(t.weekInterval||1)===0:['dates','calendar'].includes(mode)&&Array.isArray(t.durationDates)&&t.durationDates.includes(date);
    if(matches&&plannedDueDate(t,date,extra))res.push(date);
   }
   return res;
  }
- const res=[];for(let d=1;d<=n;d++){const s=dateOf(m,d);if(t.frequency==='daily'?isWorkday(s):t.weekdays.includes(weekday(s)))res.push(s)}return res
+ const res=[];for(let d=1;d<=n;d++){const s=dateOf(m,d);if((!t.startExplicit||s>=t.startDate)&&(t.frequency==='daily'?isWorkday(s):t.weekdays.includes(weekday(s))))res.push(s)}return res
 }
 // Read-only schedule projection; does not generate or write Firestore records.
 export function baseCalendarEntries(templates,month,extra=[]){
@@ -65,7 +65,8 @@ export function baseCalendarEntries(templates,month,extra=[]){
  const result=[];
  for(const t of templates){
   if(!t.active||t.archived)continue;
-  const earliest=t.frequency==='duration'&&validDate(t.durationStart)&&t.durationStart<month+'-01'&&monthKey(nextWorkday(t.durationStart,extra))===month?monthKey(t.durationStart):month;
+  const beginning=t.frequency==='duration'?t.durationStart:t.startExplicit?t.startDate:'';
+  const earliest=validDate(beginning)&&beginning<month+'-01'&&monthKey(nextWorkday(beginning,extra))===month?monthKey(beginning):month;
   for(let m=earliest;m<=lastMonth;m=shiftMonth(m,1)){
    for(const nominal of nominalDates(t,m,extra)){
     if(t.startDate&&nominal<t.startDate)continue;
@@ -103,17 +104,36 @@ export function validateTemplate(raw,assignees,now,id,version=1){
  if(frequency==='duration'){
   const durationStart=String(raw.durationStart||''),durationEnd=String(raw.durationEnd||''),durationMode=raw.durationMode,weekInterval=Number(raw.weekInterval??1),durationDates=[...new Set((Array.isArray(raw.durationDates)?raw.durationDates:[]).map(String))].sort();
   if(!validDate(durationStart)||!validDate(durationEnd)||durationEnd<durationStart)throw Error('Indique una fecha de inicio y fin válidas.');
-  if(!['daily','weekly','dates'].includes(durationMode))throw Error('Seleccione cómo se repite dentro de la duración.');
+  if(!['daily','weekly','dates','calendar'].includes(durationMode))throw Error('Seleccione cómo se repite dentro de la duración.');
   if(durationMode==='weekly'&&(!weekdays.length||weekdays.some(d=>!Number.isInteger(d)||d<1||d>6)||!Number.isInteger(weekInterval)||weekInterval<1||weekInterval>52))throw Error('Seleccione días de lunes a sábado y un intervalo de 1 a 52 semanas.');
-  if(durationMode==='dates'&&(!durationDates.length||durationDates.length>366||durationDates.some(d=>!validDate(d)||d<durationStart||d>durationEnd)))throw Error('Seleccione entre 1 y 366 fechas válidas dentro de la duración.');
-  duration={durationStart,durationEnd,durationMode,weekInterval:durationMode==='weekly'?weekInterval:1,durationDates:durationMode==='dates'?durationDates:[]};
+  if(['dates','calendar'].includes(durationMode)&&(!durationDates.length||durationDates.length>366||durationDates.some(d=>!validDate(d)||d<durationStart||d>durationEnd)))throw Error('Seleccione entre 1 y 366 fechas válidas dentro de la duración.');
+  duration={durationStart,durationEnd,durationMode,weekInterval:durationMode==='weekly'?weekInterval:1,durationDates:['dates','calendar'].includes(durationMode)?durationDates:[]};
   const probe={...duration,frequency:'duration',active:true,weekdays};
-  let possible=durationMode==='daily'?nextWorkday(durationStart)<=durationEnd:durationMode==='dates'?durationDates.some(d=>plannedDueDate(probe,d)):false;
+  let possible=durationMode==='daily'?nextWorkday(durationStart)<=durationEnd:['dates','calendar'].includes(durationMode)?durationDates.some(d=>plannedDueDate(probe,d)):false;
   if(durationMode==='weekly')for(let m=monthKey(durationStart),i=0;m<=monthKey(durationEnd)&&i<14&&!possible;m=shiftMonth(m,1),i++)possible=nominalDates(probe,m).length>0;
   if(!possible)throw Error('No hay días de ejecución hábiles dentro de esta duración. Ajusta las fechas o días seleccionados.');
 
  }
  return {id,title,description,category:raw.category,priority:raw.priority,assigneeId:raw.assigneeId,frequency,day:frequency==='monthly'?day:1,weekdays:frequency==='weekly'||frequency==='duration'&&duration.durationMode==='weekly'?weekdays:[],date:frequency==='once'?date:'',active:raw.active!==false,reviewRequired:raw.reviewRequired!==false,startMonth:monthKey(now),startDate:now,version,...duration}
+}
+// Explicit start date for recurring activities. Existing unchanged starts remain unchanged.
+export function configureTemplateStart(value,raw,old,now){
+ const oldShown=old?.startDate||(validMonth(old?.startMonth)?old.startMonth+'-01':'');
+ const oldStart={startMonth:old?.startMonth||monthKey(now),startDate:old?.startDate||'',...(old?.startExplicit?{startExplicit:true}:{})};
+ if(value.frequency==='duration'){
+  const date=value.durationStart;
+   if(date<now&&date!==old?.durationStart)throw Error('Seleccione una fecha de inicio actual o futura.');
+  return {...value,startDate:date,startMonth:monthKey(date),startExplicit:true};
+ }
+ const chosen=String(raw.startDate||'');
+ if(old&&oldShown===chosen&&old.frequency!=='duration'){if(value.frequency==='once'&&value.date<chosen)throw Error('La fecha de ejecución no puede ser anterior a la fecha de inicio.');return {...value,...oldStart};}
+ if(!chosen){
+  if(old)return {...value,...oldStart};
+  const start=now;return {...value,startDate:start,startMonth:monthKey(start),startExplicit:true};
+ }
+ if(!validDate(chosen)||chosen<now)throw Error('Seleccione una fecha de inicio actual o futura.');
+ if(value.frequency==='once'&&value.date<chosen)throw Error('La fecha de ejecución no puede ser anterior a la fecha de inicio.');
+ return {...value,startDate:chosen,startMonth:monthKey(chosen),startExplicit:true};
 }
 export function reconcileTemplate(t,months,existing,now,extra=[]){
  const map=new Map(existing.map(x=>[x.id,x])), changes=[];

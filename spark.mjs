@@ -1,5 +1,5 @@
-import * as C from './core.mjs?v=1.5';
-import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=1.5';
+import * as C from './core.mjs?v=1.6';
+import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=1.6';
 export async function createSparkBackend(cfg,sdk=null){
  const ver='12.6.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
  const [fa,A,F]=sdk||await Promise.all([import(url+'app.js'),import(url+'auth.js'),import(url+'firestore.js')]);
@@ -65,7 +65,7 @@ export async function createSparkBackend(cfg,sdk=null){
    if(actor.role==='admin'){const legacy=t.docs.filter(d=>!d.data().dueAt);for(let i=0;i<legacy.length;i+=350){const batch=F.writeBatch(db);for(const d of legacy.slice(i,i+350))batch.update(d.ref,{dueAt:F.Timestamp.fromMillis(C.dueStartMs(d.data().dueDate)),calendarExtra:d.data().calendarExtra||extra});await batch.commit()}}
    const activity=rows(t).map(x=>hydrate(x,extra)),latest=await me();
    if(latest.role!==actor.role)throw Error('Tu perfil cambió. Inicia sesión nuevamente.');
-   return {actor:latest,model:{members:r?rows(r):[latest],templates:b?rows(b):[],tasks:activity,extra,reminders:localInbox(latest,activity,extra)}};
+   return {actor:latest,model:{members:r?rows(r):[latest],templates:b?rows(b):[],tasks:activity,extra,startMonth:config.startMonth||'',reminders:localInbox(latest,activity,extra)}};
   }
   if(name==='markReminderRead'){const key='tc-inbox-v12-'+actor.id;let r=JSON.parse(localStorage.getItem(key)||'[]');r=r.map(x=>x.id===data.id?{...x,readAt:x.readAt||Date.now()}:x);localStorage.setItem(key,JSON.stringify(r));return {ok:true}}
   if(name==='taskAction'){
@@ -120,9 +120,7 @@ export async function createSparkBackend(cfg,sdk=null){
    const config=await cfgRead(),day=C.todayBogota(),cur=C.monthKey(day),last=config.generatedThrough&&config.generatedThrough>C.shiftMonth(cur,3)?config.generatedThrough:C.shiftMonth(cur,3);
    const id=data.id||F.doc(bases).id,oldSnap=data.id?await get(bases,id):null,old=oldSnap?.exists()?oldSnap.data():null;
    const member=await get(members,data.raw.assigneeId);if(!member.exists()||!member.data().active||member.data().role!=='worker')throw Error('Responsable inválido.');
-   const value=C.validateTemplate(data.raw,[member.id],day,id,(old?.version||0)+1);
-   if(old){value.startMonth=old.startMonth;value.startDate=old.startDate||''}
-   if(config.startMonth&&value.startMonth<config.startMonth)value.startMonth=config.startMonth;
+   const value=C.configureTemplateStart(C.validateTemplate(data.raw,[member.id],day,id,(old?.version||0)+1),data.raw,old,day);
    await reconcile(id,range(cur,last),day,config.extra||[],value);return {id};
   }
   if(name==='importSeed'){
@@ -135,7 +133,7 @@ export async function createSparkBackend(cfg,sdk=null){
     const id='seed-'+raw.id;
     const s=await get(bases,id);if(s.exists()){await reconcile(id,range(cur,last),day,config.extra||[]);continue}
     const value=C.validateTemplate({...raw,assigneeId:target.id},[target.id],day,id,1);
-    value.startMonth=config.startMonth&&config.startMonth>cur?config.startMonth:cur;value.startDate='';
+    if(raw.startDate||raw.frequency==='duration'){Object.assign(value,C.configureTemplateStart(value,raw,null,day));}else{value.startMonth=config.startMonth&&config.startMonth>cur?config.startMonth:cur;value.startDate='';}
     await reconcile(id,range(cur,last),day,config.extra||[],value);count++;
    }return {count};
   }
