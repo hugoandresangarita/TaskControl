@@ -66,7 +66,7 @@
 .base-calendar-detail-row{grid-template-columns:minmax(0,1fr) 125px auto}
 @media(max-width:720px){.base-calendar-content{padding:8px}.base-calendar{min-width:980px}.calendar .base-day-cell{min-height:125px;overflow:visible;padding:6px}.base-cal-meta{font-size:10px}.base-calendar-detail-row{grid-template-columns:minmax(0,1fr) auto}.base-calendar-toolbar h2{font-size:16px}.base-calendar-detail-row .task-actions{max-width:none}}
 
-/* V1.6 — more width for task titles, vertical actions */
+/* V1.7 — more width for task titles, vertical actions */
 .panel{min-width:0;container-type:inline-size}
 .task-row:not(.base-calendar-detail-row){grid-template-columns:minmax(0,1fr) minmax(80px,100px) minmax(75px,99px) 82px;gap:9px}
 .task-row .task-actions{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:5px;max-width:none;min-width:0}
@@ -101,3 +101,18 @@
 .picker-day:focus-visible{outline:2px solid #20634f;outline-offset:2px}
 .picker-summary{font-size:12px;margin:10px 0 0}
 #durationDateList{margin:10px 0;max-height:125px;overflow:auto}
+
+/* V1.7 — nominal monthly workload and editable calendar entries */
+.base-day-cell{display:flex;flex-direction:column;align-items:stretch;text-align:left;cursor:pointer}
+.base-day-hit{background:none;border:0;padding:0;text-align:left;color:inherit;font:inherit;cursor:pointer}
+.base-edit-entry{font-family:inherit;text-align:left;border-top:0;border-right:0;border-bottom:0;cursor:pointer}
+.base-edit-entry:hover,.base-edit-entry:focus-visible{outline:2px solid #34755c;outline-offset:1px;filter:brightness(.97)}
+.distribution-summary{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0;font-size:13px}
+.distribution-summary>span{padding:8px 12px;background:#fff;border:1px solid var(--line);border-radius:8px}
+.distribution-summary b{color:#20634f;margin-right:3px}
+.distribution-cell{min-height:100px}
+.distribution-empty{font-size:11px;color:#819087}
+.distribution-week{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));min-width:870px;gap:6px;align-items:stretch}
+.distribution-weekday{display:flex;flex-direction:column;gap:5px;padding:8px;border:1px solid var(--line);border-radius:8px;min-height:90px;background:#f9fbf9}
+.distribution-weekday .count{font-size:11px;color:#385a49;background:#e2eee5;padding:2px 5px;border-radius:5px}
+#distribution-top{scroll-margin-top:16px}

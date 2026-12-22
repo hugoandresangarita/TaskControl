@@ -77,6 +77,27 @@ export function baseCalendarEntries(templates,month,extra=[]){
  }
  return result.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||a.nominalDate.localeCompare(b.nominalDate)||a.title.localeCompare(b.title,'es'));
 }
+// Nominal planning, independent of the selected month, year, start and holiday adjustments.
+export function monthlyDistribution(templates){
+ const days=Array.from({length:31},()=>[]),weekdays=Array.from({length:6},()=>[]);
+ const add=(list,t,dates=[])=>list.push({templateId:t.id,title:t.title,assigneeId:t.assigneeId,category:t.category,frequency:t.frequency,dates,...(t.frequency==='duration'?{durationStart:t.durationStart,durationEnd:t.durationEnd,weekInterval:t.weekInterval||1}:{} )});
+ for(const t of templates){
+  if(!t.active||t.archived)continue;
+  if(t.frequency==='monthly'&&Number.isInteger(Number(t.day))&&t.day>=1&&t.day<=31)add(days[Number(t.day)-1],t);
+  else if(t.frequency==='once'&&validDate(t.date))add(days[Number(t.date.slice(-2))-1],t,[t.date]);
+  else if(t.frequency==='duration'&&['dates','calendar'].includes(t.durationMode)){
+   const grouped=new Map();
+   for(const d of new Set(t.durationDates||[])){if(!validDate(d)||d<t.durationStart||d>t.durationEnd)continue;const n=Number(d.slice(-2));if(!grouped.has(n))grouped.set(n,[]);grouped.get(n).push(d)}
+   for(const [n,dates] of grouped)add(days[n-1],t,dates.sort());
+  }else if(t.frequency==='daily'||t.frequency==='duration'&&t.durationMode==='daily'){
+   for(const day of weekdays)add(day,t);
+  }else if(t.frequency==='weekly'||t.frequency==='duration'&&t.durationMode==='weekly'){
+   for(const n of new Set(t.weekdays||[]))if(Number.isInteger(n)&&n>=1&&n<=6)add(weekdays[n-1],t);
+  }
+ }
+ for(const list of [...days,...weekdays])list.sort((a,b)=>a.title.localeCompare(b.title,'es')||a.templateId.localeCompare(b.templateId));
+ return {days,weekdays};
+}
 export function makeTask(t,nominal,extra=[]){
  return {id:t.id+'_'+nominal,templateId:t.id,period:monthKey(nominal),nominalDate:nominal,dueDate:plannedDueDate(t,nominal,extra),calendarExtra:[...extra],title:t.title,description:t.description,category:t.category,priority:t.priority,assigneeId:t.assigneeId,reviewRequired:t.reviewRequired,version:t.version||1,status:'pending',execution:null,review:null,history:[]};
 }
