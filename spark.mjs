@@ -1,7 +1,7 @@
-import * as C from './core.mjs?v=2.7';
-import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=2.7';
+import * as C from './core.mjs?v=2.9';
+import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=2.9';
 export async function createSparkBackend(cfg,sdk=null){
- const ver='12.7.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
+ const ver='12.9.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
  const [fa,A,F]=sdk||await Promise.all([import(url+'app.js'),import(url+'auth.js'),import(url+'firestore.js')]);
  const app=fa.initializeApp(cfg),auth=A.getAuth(app),db=F.getFirestore(app);
  const root=F.doc(db,'companies','main'),members=F.collection(root,'members'),bases=F.collection(root,'templates'),tasks=F.collection(root,'tasks'),notices=F.collection(root,'workerNotices'),settings=F.doc(root,'config','settings');

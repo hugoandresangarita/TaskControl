@@ -209,7 +209,6 @@
 .task-dates>button{align-self:flex-end;min-height:36px}
 .pill.returned,.status-returned{background:#ede2fa;color:#63329a;border-color:#8d54bd;font-weight:750}
 .task-row.task-returned{background:#faf5ff;border-left:4px solid #9358c4}
-.return-filter:not(.active){border-color:#b68dd7;color:#63329a;background:#f4eafb}
 .returned-dashboard{display:flex;align-items:center;justify-content:space-between;width:100%;border:1px solid #ba94d8;border-left:5px solid #8d54bd;background:#f5ebff;color:#592a86;padding:13px 16px;margin:0 0 16px;gap:12px;border-radius:10px;text-align:left;font:inherit;cursor:pointer}
 .task-correction{margin:14px 0;padding:14px 16px;border-radius:10px;border:1px solid #c7abe0;border-left:5px solid #8d54bd;background:#f6ecff;color:#512878}
 .task-correction h3{font-size:15px;margin:0 0 8px}
