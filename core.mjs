@@ -1,5 +1,8 @@
 export const TZ='America/Bogota';
 export const CATEGORIES=['Administración','Cartera y cobros','Finanzas','Jurídico','Oficina','Servicios e inmuebles','Otros'];
+// A stable visual category, independent of recurrence and execution status.
+export const CATEGORY_COLORS=Object.freeze({'Administración':'category-admin','Cartera y cobros':'category-collections','Finanzas':'category-finance','Jurídico':'category-legal','Oficina':'category-office','Servicios e inmuebles':'category-property','Otros':'category-other'});
+export function categoryColor(category){return Object.hasOwn(CATEGORY_COLORS,category)?CATEGORY_COLORS[category]:CATEGORY_COLORS.Otros}
 export const FREQUENCIES={daily:'Diaria (laboral)',weekly:'Semanal',monthly:'Mensual',once:'Una vez',duration:'Duración predeterminada'};
 export const dateKey=d=>d.toISOString().slice(0,10);
 export const parseDate=s=>new Date(s+'T12:00:00Z');
@@ -42,7 +45,7 @@ export function nominalDates(t,m,extra=[]){
  if(t.archived||!t.active||t.startMonth&&m<t.startMonth)return [];
  const [y,mo]=m.split('-').map(Number), n=daysInMonth(y,mo);
  if(t.frequency==='once')return monthKey(t.date||'')===m&&(!t.startExplicit||t.date>=t.startDate)?[t.date]:[];
- if(t.frequency==='monthly'){const date=dateOf(m,Math.min(t.day,n));return t.startExplicit&&date<t.startDate?[]:[date]}
+ if(t.frequency==='monthly'){const date=dateOf(m,Math.min(monthlyDayFor(t,m),n));return t.startExplicit&&date<t.startDate?[]:[date]}
  if(t.frequency==='duration'){
   if(!validDate(t.durationStart)||!validDate(t.durationEnd)||t.durationStart>t.durationEnd)return [];
   const first=dateOf(m,1),last=dateOf(m,n),start=t.durationStart>first?t.durationStart:first,end=t.durationEnd<last?t.durationEnd:last;
@@ -77,8 +80,28 @@ export function baseCalendarEntries(templates,month,extra=[]){
  }
  return result.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||a.nominalDate.localeCompare(b.nominalDate)||a.title.localeCompare(b.title,'es'));
 }
+export function monthlyDayFor(t,month){return (t.monthlyDayHistory||[]).find(h=>month<=h.through)?.day||t.day}
+export function moveMonthlySchedule(t,day,now,existing=[],extra=[]){
+ if(!t||t.frequency!=='monthly'||!t.active||t.archived||!Number.isInteger(day)||day<1||day>31)throw Error('Solo se pueden mover tareas mensuales activas a un día del 1 al 31.');
+ if(Number(t.day)===day)return t;
+ const current=monthKey(now),prev=shiftMonth(current,-1),oldDay=monthlyDayFor(t,current);
+ const oldNominal=nominalDates(t,current,extra)[0],candidate={...t,day,monthlyDayHistory:[]},newNominal=nominalDates(candidate,current,extra)[0];
+ const immutable=existing.some(x=>x.period===current&&(x.manualCancelled||x.status!=='cancelled'&&(x.status!=='pending'||x.dueDate<now||x.history?.some(h=>h.action==='completed'))));
+ const defer=immutable||!!(oldNominal&&!newNominal)||!!(oldNominal&&plannedDueDate(t,oldNominal,extra)<now)||!!(newNominal&&plannedDueDate(candidate,newNominal,extra)<now)||(t.monthlyDayHistory||[]).some(h=>h.through>=current);
+ const through=defer?current:prev,history=[...(t.monthlyDayHistory||[])];
+ if(!history.length||history.at(-1).through<through)history.push({through,day:through===current?oldDay:t.day});
+ return {...t,day,monthlyDayHistory:history,version:(t.version||1)+1};
+}
+// Configuration-only ordering; does not alter dates or execution records.
+export function distributionReorder(order,templates,id,day,beforeId=''){
+ const result=Object.fromEntries(Object.entries(order||{}).filter(([k,v])=>/^([1-9]|[12][0-9]|3[01])$/.test(k)&&Array.isArray(v)).map(([k,v])=>[k,v.filter(x=>x!==id)]));
+ const source=templates.find(t=>t.id===id);
+ if(!source||source.frequency!=='monthly'||!source.active||source.archived||!Number.isInteger(day)||day<1||day>31)throw Error('Solo se pueden ordenar tareas mensuales activas.');
+ const ids=monthlyDistribution(templates,order).days[day-1].filter(t=>t.frequency==='monthly'&&t.templateId!==id).map(t=>t.templateId);
+ const index=ids.indexOf(beforeId);ids.splice(index<0?ids.length:index,0,id);result[String(day)]=ids;return result;
+}
 // Nominal planning, independent of the selected month, year, start and holiday adjustments.
-export function monthlyDistribution(templates){
+export function monthlyDistribution(templates,order={}){
  const days=Array.from({length:31},()=>[]),weekdays=Array.from({length:6},()=>[]);
  const add=(list,t,dates=[])=>list.push({templateId:t.id,title:t.title,assigneeId:t.assigneeId,category:t.category,frequency:t.frequency,dates,...(t.frequency==='duration'?{durationStart:t.durationStart,durationEnd:t.durationEnd,weekInterval:t.weekInterval||1}:{} )});
  for(const t of templates){
@@ -95,7 +118,9 @@ export function monthlyDistribution(templates){
    for(const n of new Set(t.weekdays||[]))if(Number.isInteger(n)&&n>=1&&n<=6)add(weekdays[n-1],t);
   }
  }
- for(const list of [...days,...weekdays])list.sort((a,b)=>a.title.localeCompare(b.title,'es')||a.templateId.localeCompare(b.templateId));
+ const alpha=(a,b)=>a.title.localeCompare(b.title,'es')||a.templateId.localeCompare(b.templateId);
+ for(const [i,list] of days.entries()){const ranks=new Map((Array.isArray(order[String(i+1)])?order[String(i+1)]:[]).map((id,n)=>[id,n]));list.sort((a,b)=>Number(b.frequency==='monthly')-Number(a.frequency==='monthly')||(ranks.get(a.templateId)??Infinity)-(ranks.get(b.templateId)??Infinity)||alpha(a,b));}
+ for(const list of weekdays)list.sort(alpha);
  return {days,weekdays};
 }
 export function makeTask(t,nominal,extra=[]){
@@ -139,6 +164,7 @@ export function validateTemplate(raw,assignees,now,id,version=1){
 }
 // Explicit start date for recurring activities. Existing unchanged starts remain unchanged.
 export function configureTemplateStart(value,raw,old,now){
+ if(old?.frequency==='monthly'&&value.frequency==='monthly'&&old.monthlyDayHistory)value={...value,monthlyDayHistory:old.monthlyDayHistory};
  const oldShown=old?.startDate||(validMonth(old?.startMonth)?old.startMonth+'-01':'');
  const oldStart={startMonth:old?.startMonth||monthKey(now),startDate:old?.startDate||'',...(old?.startExplicit?{startExplicit:true}:{})};
  if(value.frequency==='duration'){

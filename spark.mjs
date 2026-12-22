@@ -1,5 +1,5 @@
-import * as C from './core.mjs?v=1.7';
-import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=1.7';
+import * as C from './core.mjs?v=1.8';
+import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=1.8';
 export async function createSparkBackend(cfg,sdk=null){
  const ver='12.6.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
  const [fa,A,F]=sdk||await Promise.all([import(url+'app.js'),import(url+'auth.js'),import(url+'firestore.js')]);
@@ -12,26 +12,35 @@ export async function createSparkBackend(cfg,sdk=null){
  const cfgRead=async()=>{const s=await read(settings);if(!s.exists())throw Error('Falta inicializar la configuración de la empresa.');return s.data()};
  const hydrate=(t,extra)=>C.hydrateTask(t,extra);
  const range=(from,to)=>{const m=[];for(let x=from;x<=to;x=C.shiftMonth(x,1)){m.push(x);if(m.length>=12)break}return m};
- async function reconcile(id,months,day,extra,updated=null){
+ async function reconcile(id,months,day,extra,updated=null,move=null){
   const known=rows(await rquery(F.query(tasks,F.where('templateId','==',id)))).filter(t=>months.includes(t.period));
   await F.runTransaction(db,async tx=>{
+   if(move)updated=null;
    const ref=doc(bases,id),[snap,lock]=await Promise.all([tx.get(ref),tx.get(settings)]);
-   if(!snap.exists()&&!updated) return;
+   if(!snap.exists()&&!updated&&!move) return;
    const old=snap.exists()?{...snap.data(),id}:null;
    if(updated&&old?.archived)throw Error('La tarea base fue eliminada.');
    if(updated&&old&&updated.version!==(old.version||1)+1)throw Error('La tarea base cambió; vuelve a abrirla.');
    if(updated&&!old&&updated.version!==1)throw Error('Registro ya modificado.');
-   const t=updated||old;
+   if(move){
+    if(!old||!old.active||old.archived||old.frequency!=='monthly'||(old.version||1)!==move.version)throw Error('La tarea cambió; actualiza antes de moverla.');
+    const distributionOrder=C.distributionReorder(lock.data().distributionOrder||{},move.templates.map(t=>t.id===id?old:t),id,move.day,move.beforeId);
+    if(Number(old.day)===move.day){tx.update(settings,{distributionOrder});return}
+    // Transaction will read the actual current occurrence before deciding when the change takes effect.
+    updated={...old,day:move.day,version:(old.version||1)+1};move.order=distributionOrder;
+   }
+   let t=updated||old;
    const member=await tx.get(doc(members,t.assigneeId));
    if(t.active&&(!member.exists()||!member.data().active||member.data().role!=='worker'))throw Error('Responsable inactivo. Reasigna la tarea base.');
    const ids=new Set(known.map(x=>x.id));for(const month of months)for(const day of C.nominalDates(t,month,extra))ids.add(t.id+'_'+day);
    const docs=await Promise.all([...ids].map(k=>tx.get(doc(tasks,k))));
    const existing=docs.filter(d=>d.exists()).map(d=>hydrate({...d.data(),id:d.id},extra));
+   if(move){t=C.moveMonthlySchedule(old,move.day,day,existing,extra);updated=t;}
    const changes=C.reconcileTemplate(t,months,existing,day,extra);
    if(changes.length>450)throw Error('Demasiadas ocurrencias en una operación.');
    if(updated)tx.set(ref,updated);
    for(const x of changes)tx.set(doc(tasks,x.id),stamp(x));
-   if(updated||changes.length)tx.update(settings,{revision:(lock.data().revision||0)+1});
+   if(updated||changes.length)tx.update(settings,{revision:(lock.data().revision||0)+1,...(move?{distributionOrder:move.order}:{})});
   });
  }
  async function ensure(a,config){
@@ -65,7 +74,7 @@ export async function createSparkBackend(cfg,sdk=null){
    if(actor.role==='admin'){const legacy=t.docs.filter(d=>!d.data().dueAt);for(let i=0;i<legacy.length;i+=350){const batch=F.writeBatch(db);for(const d of legacy.slice(i,i+350))batch.update(d.ref,{dueAt:F.Timestamp.fromMillis(C.dueStartMs(d.data().dueDate)),calendarExtra:d.data().calendarExtra||extra});await batch.commit()}}
    const activity=rows(t).map(x=>hydrate(x,extra)),latest=await me();
    if(latest.role!==actor.role)throw Error('Tu perfil cambió. Inicia sesión nuevamente.');
-   return {actor:latest,model:{members:r?rows(r):[latest],templates:b?rows(b):[],tasks:activity,extra,startMonth:config.startMonth||'',reminders:localInbox(latest,activity,extra)}};
+   return {actor:latest,model:{members:r?rows(r):[latest],templates:b?rows(b):[],tasks:activity,extra,startMonth:config.startMonth||'',distributionOrder:config.distributionOrder||{},reminders:localInbox(latest,activity,extra)}};
   }
   if(name==='markReminderRead'){const key='tc-inbox-v12-'+actor.id;let r=JSON.parse(localStorage.getItem(key)||'[]');r=r.map(x=>x.id===data.id?{...x,readAt:x.readAt||Date.now()}:x);localStorage.setItem(key,JSON.stringify(r));return {ok:true}}
   if(name==='taskAction'){
@@ -115,6 +124,12 @@ export async function createSparkBackend(cfg,sdk=null){
     tx.set(ref,plan.base);for(const t of plan.cancelled)tx.set(doc(tasks,t.id),stamp(t));
     tx.update(settings,{revision:(lock.data().revision||0)+1});
    });return {ok:true};
+  }
+  if(name==='moveMonthlyTemplate'){
+   const config=await cfgRead(),day=C.todayBogota(),cur=C.monthKey(day),last=config.generatedThrough&&config.generatedThrough>C.shiftMonth(cur,3)?config.generatedThrough:C.shiftMonth(cur,3);
+   const templates=rows(await rquery(bases));
+   await reconcile(data.id,range(cur,last),day,config.extra||[],null,{day:Number(data.day),beforeId:String(data.beforeId||''),version:Number(data.version),templates});
+   return {ok:true};
   }
   if(name==='saveTemplate'){
    const config=await cfgRead(),day=C.todayBogota(),cur=C.monthKey(day),last=config.generatedThrough&&config.generatedThrough>C.shiftMonth(cur,3)?config.generatedThrough:C.shiftMonth(cur,3);
