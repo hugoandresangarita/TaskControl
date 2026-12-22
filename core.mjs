@@ -3,6 +3,17 @@ export const CATEGORIES=['Administración','Cartera y cobros','Finanzas','Juríd
 // A stable visual category, independent of recurrence and execution status.
 export const CATEGORY_COLORS=Object.freeze({'Administración':'category-admin','Cartera y cobros':'category-collections','Finanzas':'category-finance','Jurídico':'category-legal','Oficina':'category-office','Servicios e inmuebles':'category-property','Otros':'category-other'});
 export function categoryColor(category){return Object.hasOwn(CATEGORY_COLORS,category)?CATEGORY_COLORS[category]:CATEGORY_COLORS.Otros}
+// Empty selection means all categories; selecting individual chips is multi-select.
+export function toggleCategorySelection(selected,category){
+ if(category==='all')return [];
+ const next=new Set((selected||[]).filter(c=>CATEGORIES.includes(c)));
+ if(!CATEGORIES.includes(category))return [...next];
+ if(next.has(category))next.delete(category);else next.add(category);
+ return next.size===CATEGORIES.length?[]:CATEGORIES.filter(c=>next.has(c));
+}
+export function matchesCategorySelection(category,selected){
+ return !selected?.length||selected.includes(CATEGORIES.includes(category)?category:'Otros');
+}
 export const FREQUENCIES={daily:'Diaria (laboral)',weekly:'Semanal',monthly:'Mensual',once:'Una vez',duration:'Duración predeterminada'};
 export const dateKey=d=>d.toISOString().slice(0,10);
 export const parseDate=s=>new Date(s+'T12:00:00Z');
@@ -33,19 +44,23 @@ export function isWorkday(s,extra=[]){return weekday(s)!==0&&!holidayName(s)&&!e
 export function previousWorkday(s,extra=[]){let i=0;while(!isWorkday(s,extra)){s=addDays(s,-1);if(++i>370)throw Error('Calendario sin día laboral disponible')}return s}
 export function nextWorkday(s,extra=[]){let i=0;while(!isWorkday(s,extra)){s=addDays(s,1);if(++i>370)throw Error('Calendario sin día laboral disponible')}return s}
 export function workDelay(due,end,extra=[]){if(!due||!end||end<=due)return 0;let n=0;for(let d=addDays(due,1);d<=end;d=addDays(d,1))if(isWorkday(d,extra))n++;return n}
+export function templateStartBoundary(t){
+ const candidates=[t.startDate,validMonth(t.startMonth)?t.startMonth+'-01':'',t.frequency==='duration'?t.durationStart:''].filter(validDate).sort();
+ return candidates.at(-1)||'';
+}
 // A bounded activity follows the standard advance rule, but never leaves its selected duration.
 export function plannedDueDate(t,nominal,extra=[]){
  const due=previousWorkday(nominal,extra);
- if(t.frequency!=='duration')return t.startExplicit&&validDate(t.startDate)&&due<t.startDate?nextWorkday(t.startDate,extra):due;
+ if(t.frequency!=='duration'){const start=templateStartBoundary(t);return start&&nominal>=start&&due<start?nextWorkday(start,extra):due;}
  if(!validDate(t.durationStart)||!validDate(t.durationEnd)||nominal<t.durationStart||nominal>t.durationEnd)return null;
  const adjusted=due<t.durationStart?nextWorkday(t.durationStart,extra):due;
  return adjusted<=t.durationEnd?adjusted:null;
 }
 export function nominalDates(t,m,extra=[]){
  if(t.archived||!t.active||t.startMonth&&m<t.startMonth)return [];
- const [y,mo]=m.split('-').map(Number), n=daysInMonth(y,mo);
- if(t.frequency==='once')return monthKey(t.date||'')===m&&(!t.startExplicit||t.date>=t.startDate)?[t.date]:[];
- if(t.frequency==='monthly'){const date=dateOf(m,Math.min(monthlyDayFor(t,m),n));return t.startExplicit&&date<t.startDate?[]:[date]}
+ const [y,mo]=m.split('-').map(Number), n=daysInMonth(y,mo),boundary=templateStartBoundary(t);
+ if(t.frequency==='once')return monthKey(t.date||'')===m&&(!boundary||t.date>=boundary)?[t.date]:[];
+ if(t.frequency==='monthly'){const date=dateOf(m,Math.min(monthlyDayFor(t,m),n));return boundary&&date<boundary?[]:[date]}
  if(t.frequency==='duration'){
   if(!validDate(t.durationStart)||!validDate(t.durationEnd)||t.durationStart>t.durationEnd)return [];
   const first=dateOf(m,1),last=dateOf(m,n),start=t.durationStart>first?t.durationStart:first,end=t.durationEnd<last?t.durationEnd:last;
@@ -58,7 +73,7 @@ export function nominalDates(t,m,extra=[]){
   }
   return res;
  }
- const res=[];for(let d=1;d<=n;d++){const s=dateOf(m,d);if((!t.startExplicit||s>=t.startDate)&&(t.frequency==='daily'?isWorkday(s):t.weekdays.includes(weekday(s))))res.push(s)}return res
+ const res=[];for(let d=1;d<=n;d++){const s=dateOf(m,d);if((!boundary||s>=boundary)&&(t.frequency==='daily'?isWorkday(s):t.weekdays.includes(weekday(s))))res.push(s)}return res
 }
 // Read-only schedule projection; does not generate or write Firestore records.
 export function baseCalendarEntries(templates,month,extra=[]){
@@ -68,7 +83,7 @@ export function baseCalendarEntries(templates,month,extra=[]){
  const result=[];
  for(const t of templates){
   if(!t.active||t.archived)continue;
-  const beginning=t.frequency==='duration'?t.durationStart:t.startExplicit?t.startDate:'';
+  const beginning=templateStartBoundary(t);
   const earliest=validDate(beginning)&&beginning<month+'-01'&&monthKey(nextWorkday(beginning,extra))===month?monthKey(beginning):month;
   for(let m=earliest;m<=lastMonth;m=shiftMonth(m,1)){
    for(const nominal of nominalDates(t,m,extra)){
@@ -165,6 +180,21 @@ export function taskStatus(t,now,extra=[]){
  if(t.status==='awaitingReview')return 'review';
  return 'done'
 }
+// Status legend groups are shared by cards, counters and calendar detail filters.
+export const CALENDAR_STATUS_FILTERS=Object.freeze(['due','late','review','done','upcoming']);
+export function calendarStatusKey(t,now,extra=[]){
+ const status=taskStatus(t,now,extra);return status==='intervention'?'late':status;
+}
+export function toggleCalendarStatus(selected,key){
+ if(key==='all')return [];
+ const next=new Set((selected||[]).filter(k=>CALENDAR_STATUS_FILTERS.includes(k)));
+ if(!CALENDAR_STATUS_FILTERS.includes(key))return [...next];
+ if(next.has(key))next.delete(key);else next.add(key);
+ return next.size===CALENDAR_STATUS_FILTERS.length?[]:CALENDAR_STATUS_FILTERS.filter(k=>next.has(k));
+}
+export function matchesCalendarStatus(t,selected,now,extra=[]){
+ return t.status!=='cancelled'&&(!selected?.length||selected.includes(calendarStatusKey(t,now,extra)));
+}
 export const openTask=t=>t.status==='pending'||t.status==='returned';
 export function effectiveDate(t,now,extra=[]){return openTask(t)&&t.dueDate<now?nextWorkday(now,extra):t.dueDate}
 export function taskDelay(t,now,extra=[]){return openTask(t)?workDelay(t.dueDate,now,extra):t.execution?.delayDays||0}
@@ -214,23 +244,37 @@ export function configureTemplateStart(value,raw,old,now){
  if(value.frequency==='once'&&value.date<chosen)throw Error('La fecha de ejecución no puede ser anterior a la fecha de inicio.');
  return {...value,startDate:chosen,startMonth:monthKey(chosen),startExplicit:true};
 }
+// Correct generated, never-executed occurrences before the base's official start.
+// Executed/reviewed/returned and manually cancelled tasks are deliberately untouched.
+export function startBoundaryCorrection(base,task,extra=[]){
+ const start=templateStartBoundary(base);
+ if(base.workerOwned||!start||task.templateId!==base.id||task.status!=='pending'||task.manualCancelled||task.execution||(task.history||[]).some(e=>e.action==='completed'||e.execution))return null;
+ if(validDate(task.nominalDate)&&task.nominalDate<start)return {...task,status:'cancelled',history:[...(task.history||[]),{action:'cancelled',at:null,actor:'Sistema',note:'Retirada automática: fecha anterior al inicio de la tarea base ('+displayDate(start)+').'}]};
+ if(validDate(task.nominalDate)&&validDate(task.dueDate)&&task.nominalDate>=start&&task.dueDate<start){
+  const due=plannedDueDate(base,task.nominalDate,extra);
+  if(due&&due>=start)return {...task,dueDate:due,history:[...(task.history||[]),{action:'templateUpdated',at:null,actor:'Sistema',note:'Vencimiento corregido para respetar el inicio de la tarea base.'}]};
+ }
+ return null;
+}
 export function reconcileTemplate(t,months,existing,now,extra=[]){
- const map=new Map(existing.map(x=>[x.id,x])), changes=[];
+ const initial=existing.map(x=>startBoundaryCorrection(t,x,extra));
+ const map=new Map(existing.map((x,i)=>[x.id,initial[i]||x])),changes=initial.filter(Boolean);
+ existing=[...map.values()];
  for(const month of months){
   const expected=new Map(nominalDates(t,month,extra).map(n=>[t.id+'_'+n,makeTask(t,n,extra)]));
   for(const [id,fresh] of expected){
    if(t.startDate&&fresh.nominalDate<t.startDate&&!map.has(id))continue;
    const old=map.get(id);
    if(old?.assigneeOverride){fresh.assigneeId=old.assigneeId;fresh.assigneeOverride=true}
-   if(!old){changes.push(fresh);continue}
+   if(!old){if(!t.workerOwned||!t.scheduleEffectiveDate||fresh.dueDate>=t.scheduleEffectiveDate)changes.push(fresh);continue}
    if(old.manualCancelled)continue;
-   if((old.status==='pending'||old.status==='cancelled')&&old.dueDate>=now&&old.version!==fresh.version&&!old.history.some(x=>x.action==='completed')){
+   if((old.status==='pending'||old.status==='cancelled')&&(t.workerOwned?old.dueDate>now:old.dueDate>=now)&&old.version!==fresh.version&&!old.history.some(x=>x.action==='completed')){
     changes.push({...fresh,history:[...old.history,{action:'templateUpdated',at:null,actor:'Sistema',...(old.assigneeId!==fresh.assigneeId?{fromAssigneeId:old.assigneeId,toAssigneeId:fresh.assigneeId,note:'Responsable actualizado en la tarea base'}:{})}]})
    }
   }
-  for(const old of existing)if(old.period===month&&!expected.has(old.id)&&old.status==='pending'&&old.dueDate>=now&&!old.history.some(x=>x.action==='completed'))changes.push({...old,status:'cancelled',history:[...old.history,{action:'cancelled',at:null,actor:'Sistema'}]});
+  for(const old of existing)if(old.period===month&&!expected.has(old.id)&&old.status==='pending'&&(t.workerOwned?old.dueDate>now:old.dueDate>=now)&&!old.history.some(x=>x.action==='completed'))changes.push({...old,status:'cancelled',history:[...old.history,{action:'cancelled',at:null,actor:'Sistema'}]});
  }
- return changes;
+ return [...new Map(changes.map(x=>[x.id,x])).values()];
 }
 export function applyAction(original,action,actor,ms,note='',extra=[]){
  const t=structuredClone(original),day=todayBogota(ms),admin=actor.role==='admin';
@@ -381,4 +425,22 @@ export function localReminderPlan(member,tasks,instant=Date.now(),extra=[],limit
   }
  }
  return result;
+}
+
+// Worker-owned bases are editable only by their creator, while still assigned to that creator.
+export const canEditBase=(t,actor)=>!!t&&!t.archived&&(actor?.role==='admin'||actor?.role==='worker'&&t.createdBy===actor.id&&t.assigneeId===actor.id&&t.active);
+export function workerBaseValue(raw,old,actor,day,id){
+ if(actor?.role!=='worker'||!actor.active||old&&!canEditBase(old,actor))throw Error('Solo puedes editar las tareas que creaste y tienes asignadas.');
+ if(old&&old.version!==Number(raw.expectedVersion))throw Error('La tarea cambió; actualiza y vuelve a editarla.');
+ const value=configureTemplateStart(validateTemplate({...raw,assigneeId:actor.id,active:true,reviewRequired:true},[actor.id],day,id,(old?.version||0)+1),raw,old,day);
+ delete value.monthlyDayHistory;
+ return {...value,active:true,reviewRequired:true,createdBy:actor.id,createdByName:old?.createdByName||actor.name,createdAt:old?.createdAt??null,updatedBy:actor.id,updatedAt:null,workerOwned:true,scheduleEffectiveDate:old?addDays(day,1):day};
+}
+export function workerOccurrenceChanges(base,months,existing,day,extra=[]){
+ // Today's and past deadlines are frozen; future schedule changes never erase history.
+ return reconcileTemplate(base,months,existing,day,extra).filter(t=>{
+  const old=existing.find(x=>x.id===t.id);
+  if(old)return old.dueDate>day&&(t.status==='cancelled'||t.dueDate>day)&&['pending','cancelled'].includes(old.status)&&!old.manualCancelled&&!old.assigneeOverride&&!old.execution&&!old.history?.some(h=>h.action==='completed');
+  return t.status==='pending'&&t.dueDate>=day;
+ }).map(t=>{const old=existing.find(x=>x.id===t.id);return old?{...t,history:old.history||[],version:base.version}:t});
 }

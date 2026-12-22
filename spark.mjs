@@ -1,10 +1,10 @@
-import * as C from './core.mjs?v=2.0';
-import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=2.0';
+import * as C from './core.mjs?v=2.3';
+import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=2.3';
 export async function createSparkBackend(cfg,sdk=null){
  const ver='12.6.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
  const [fa,A,F]=sdk||await Promise.all([import(url+'app.js'),import(url+'auth.js'),import(url+'firestore.js')]);
  const app=fa.initializeApp(cfg),auth=A.getAuth(app),db=F.getFirestore(app);
- const root=F.doc(db,'companies','main'),members=F.collection(root,'members'),bases=F.collection(root,'templates'),tasks=F.collection(root,'tasks'),settings=F.doc(root,'config','settings');
+ const root=F.doc(db,'companies','main'),members=F.collection(root,'members'),bases=F.collection(root,'templates'),tasks=F.collection(root,'tasks'),notices=F.collection(root,'workerNotices'),settings=F.doc(root,'config','settings');
  const doc=(col,id)=>F.doc(col,id),rows=s=>s.docs.map(d=>({...d.data(),id:d.id})),read=ref=>F.getDocFromServer(ref);
  const rquery=q=>F.getDocsFromServer(q),get=(col,id)=>read(doc(col,id)),stamp=(t)=>({...t,dueAt:F.Timestamp.fromMillis(C.dueStartMs(t.dueDate)),history:(t.history||[]).map(e=>e.at===null?{...e,at:Date.now()}:e)});
  const me=async()=>{if(!auth.currentUser)throw Object.assign(Error('Inicia sesión.'),{code:'unauthenticated'});const s=await get(members,auth.currentUser.uid);if(!s.exists()||!s.data().active)throw Object.assign(Error('Cuenta sin acceso.'),{code:'permission-denied'});return {...s.data(),id:s.id}};
@@ -13,7 +13,7 @@ export async function createSparkBackend(cfg,sdk=null){
  const hydrate=(t,extra)=>C.hydrateTask(t,extra);
  const range=(from,to)=>{const m=[];for(let x=from;x<=to;x=C.shiftMonth(x,1)){m.push(x);if(m.length>=12)break}return m};
  async function reconcile(id,months,day,extra,updated=null,move=null){
-  const known=rows(await rquery(F.query(tasks,F.where('templateId','==',id)))).filter(t=>months.includes(t.period));
+  const known=rows(await rquery(F.query(tasks,F.where('templateId','==',id)))).filter(t=>months.includes(t.period)||(updated&&C.startBoundaryCorrection(updated,t,extra)));
   await F.runTransaction(db,async tx=>{
    if(move)updated=null;
    const ref=doc(bases,id),[snap,lock]=await Promise.all([tx.get(ref),tx.get(settings)]);
@@ -44,6 +44,27 @@ export async function createSparkBackend(cfg,sdk=null){
    if(updated||changes.length)tx.update(settings,{revision:(lock.data().revision||0)+1,...(move?{distributionOrder:move.order}:{})});
   });
  }
+ // Repair legacy occurrences only when an administrator synchronizes, with transactional
+ // rechecks to preserve executions that may have been registered in another session.
+ async function repairStartBoundaries(templates,activity,extra){
+  const basesById=new Map(templates.map(t=>[t.id,t]));
+  const candidates=activity.filter(t=>basesById.has(t.templateId)&&C.startBoundaryCorrection(basesById.get(t.templateId),t,extra));
+  const changes=new Map();
+  for(let i=0;i<candidates.length;i+=100){
+   const part=candidates.slice(i,i+100);
+   const corrected=await F.runTransaction(db,async tx=>{
+    const baseIds=[...new Set(part.map(t=>t.templateId))];
+    const [baseSnaps,taskSnaps,lock]=await Promise.all([Promise.all(baseIds.map(id=>tx.get(doc(bases,id)))),Promise.all(part.map(t=>tx.get(doc(tasks,t.id)))),tx.get(settings)]);
+    const current=new Map(baseSnaps.filter(s=>s.exists()).map(s=>[s.id,{...s.data(),id:s.id}]));
+    const fixed=[];
+    for(const snap of taskSnaps){if(!snap.exists())continue;const raw=hydrate({...snap.data(),id:snap.id},extra),base=current.get(raw.templateId);if(!base)continue;const next=C.startBoundaryCorrection(base,raw,extra);if(next){const stamped=stamp(next);tx.set(doc(tasks,next.id),stamped);fixed.push(stamped)}}
+    if(fixed.length)tx.update(settings,{revision:(lock.data().revision||0)+1});
+    return fixed;
+   });
+   for(const next of corrected)changes.set(next.id,hydrate(next,extra));
+  }
+  return activity.map(t=>changes.get(t.id)||t);
+ }
  async function ensure(a,config){
   if(a.role!=='admin')return;
   const day=C.todayBogota(),current=C.monthKey(day),through=C.shiftMonth(current,3);
@@ -57,6 +78,45 @@ export async function createSparkBackend(cfg,sdk=null){
    await F.runTransaction(db,async tx=>{const snap=await tx.get(settings);if(!snap.exists())throw Error('Configuración inexistente.');if(!snap.data().generatedThrough||snap.data().generatedThrough<batch.at(-1))tx.update(settings,{generatedThrough:batch.at(-1)})})
   }
  }
+ // Worker-created templates are saved with an immutable supervision event before occurrence sync.
+ async function ownBases(a){return rows(await rquery(F.query(bases,F.where('assigneeId','==',a.id)))).filter(t=>C.canEditBase(t,a))}
+ async function syncWorkerBase(a,base,config,activity=null){
+  const day=C.todayBogota(),cur=C.monthKey(day),last=C.shiftMonth(cur,3),extra=config.extra||[];
+  const own=(activity||rows(await rquery(F.query(tasks,F.where('assigneeId','==',a.id))))).filter(t=>t.templateId===base.id).map(t=>hydrate(t,extra));
+  const changes=C.workerOccurrenceChanges(base,range(cur,last),own,day,extra);
+  // Small transactions stay below Firestore's rule document-access limits.
+  for(let i=0;i<changes.length;i+=4){const batch=changes.slice(i,i+4);
+   await F.runTransaction(db,async tx=>{
+    const snap=await tx.get(doc(bases,base.id)),lock=await tx.get(settings);
+    if(!snap.exists()||!C.canEditBase(snap.data(),a)||snap.data().version!==base.version)throw Error('La tarea cambió; actualiza los datos.');
+    const docs=await Promise.all(batch.map(t=>tx.get(doc(tasks,t.id))));
+    let changed=false;
+    for(let j=0;j<batch.length;j++){
+     const fresh=batch[j],d=docs[j],old=d.exists()?hydrate({...d.data(),id:d.id},extra):null;
+     if(old&&(old.version>=base.version||old.dueDate<=day||!['pending','cancelled'].includes(old.status)||old.manualCancelled||old.assigneeOverride||old.execution||old.history.some(h=>h.action==='completed')))continue;
+     if(old&&old.assigneeId!==a.id)continue;
+     if(!old&&fresh.status!=='pending')continue;
+     tx.set(doc(tasks,fresh.id),stamp(old?{...fresh,history:old.history}:fresh));changed=true;
+    }
+    if(changed)tx.update(settings,{revision:(lock.data().revision||0)+1});
+   });
+  }
+ }
+ async function saveWorkerBase(actor,data){
+  const day=C.todayBogota(),id=data.id||actor.id+'~'+crypto.randomUUID(),ref=doc(bases,id);
+  const value=await F.runTransaction(db,async tx=>{
+   const [snap,lock]=await Promise.all([tx.get(ref),tx.get(settings)]);
+   const old=snap.exists()?snap.data():null;
+   if(data.id&&!old)throw Error('Tarea inexistente.');
+   const next=C.workerBaseValue(data.raw,old,actor,day,id);
+   const stampTime=F.serverTimestamp(),eventId=id+'~'+next.version;
+   const saved={...next,createdAt:old?.createdAt??stampTime,updatedAt:stampTime};
+   tx.set(ref,saved);
+   tx.set(doc(notices,eventId),{id:eventId,templateId:id,version:next.version,action:old?'edited':'created',actorId:actor.id,actorName:actor.name,title:next.title,at:stampTime,seen:false,snapshot:saved});
+   tx.update(settings,{revision:(lock.data().revision||0)+1});return saved;
+  });
+  await syncWorkerBase(actor,value,await cfgRead());return {id};
+ }
  function localInbox(a,activity,extra){
   const key='tc-inbox-v12-'+a.id;let inbox=[];try{inbox=JSON.parse(localStorage.getItem(key)||'[]')}catch{}
   const day=C.todayBogota();for(const slot of C.reminderSlots(a,day,C.clockBogota(),extra)){
@@ -66,16 +126,22 @@ export async function createSparkBackend(cfg,sdk=null){
   inbox=inbox.sort((a,b)=>b.scheduledAt-a.scheduledAt).slice(0,60);localStorage.setItem(key,JSON.stringify(inbox));return inbox;
  }
  const initial={login:(email,pwd)=>A.signInWithEmailAndPassword(auth,email,pwd),reset:email=>A.sendPasswordResetEmail(auth,email),logout:async()=>{await disableLocal().catch(()=>{});await A.signOut(auth)},onAuth:fn=>A.onAuthStateChanged(auth,fn),nativeAvailable,localEnabled,enableLocal,disableLocal,syncLocal};
+ initial.watchNotices=fn=>F.onSnapshot(F.query(notices,F.where('seen','==',false)),s=>fn(rows(s)),()=>{});
  initial.call=async(name,data={})=>{
   const actor=await me();
   if(name==='getWorkspace'){
    const config=await cfgRead();await ensure(actor,config);
-   const [r,b,t]=await Promise.all([actor.role==='admin'?rquery(members):Promise.resolve(null),actor.role==='admin'?rquery(bases):Promise.resolve(null),rquery(actor.role==='admin'?tasks:F.query(tasks,F.where('assigneeId','==',actor.id)))]);
+   let adminNotices=[];
+   if(actor.role==='worker'){const own=await ownBases(actor);if(own.length){const activity=rows(await rquery(F.query(tasks,F.where('assigneeId','==',actor.id))));for(const base of own)if(!base.monthlyDayHistory?.length)await syncWorkerBase(actor,base,config,activity)}}
+   else {adminNotices=rows(await rquery(notices));const day=C.todayBogota(),cur=C.monthKey(day),last=C.shiftMonth(cur,3);for(const id of new Set(adminNotices.filter(n=>!n.seen).map(n=>n.templateId)))await reconcile(id,range(cur,last),day,config.extra||[])}
+   const [r,b,t]=await Promise.all([actor.role==='admin'?rquery(members):Promise.resolve(null),actor.role==='admin'?rquery(bases):rquery(F.query(bases,F.where('assigneeId','==',actor.id))),rquery(actor.role==='admin'?tasks:F.query(tasks,F.where('assigneeId','==',actor.id)))]);
    const extra=config.extra||[];
    if(actor.role==='admin'){const legacy=t.docs.filter(d=>!d.data().dueAt);for(let i=0;i<legacy.length;i+=350){const batch=F.writeBatch(db);for(const d of legacy.slice(i,i+350))batch.update(d.ref,{dueAt:F.Timestamp.fromMillis(C.dueStartMs(d.data().dueDate)),calendarExtra:d.data().calendarExtra||extra});await batch.commit()}}
-   const activity=rows(t).map(x=>hydrate(x,extra)),latest=await me();
+   let activity=rows(t).map(x=>hydrate(x,extra));
+   if(actor.role==='admin')activity=await repairStartBoundaries(b?rows(b):[],activity,extra);
+   const latest=await me();
    if(latest.role!==actor.role)throw Error('Tu perfil cambió. Inicia sesión nuevamente.');
-   return {actor:latest,model:{members:r?rows(r):[latest],templates:b?rows(b):[],tasks:activity,extra,startMonth:config.startMonth||'',distributionOrder:config.distributionOrder||{},reminders:localInbox(latest,activity,extra)}};
+   return {actor:latest,model:{members:r?rows(r):[latest],templates:b?rows(b):[],notices:adminNotices,tasks:activity,extra,startMonth:config.startMonth||'',distributionOrder:config.distributionOrder||{},reminders:localInbox(latest,activity,extra)}};
   }
   if(name==='markReminderRead'){const key='tc-inbox-v12-'+actor.id;let r=JSON.parse(localStorage.getItem(key)||'[]');r=r.map(x=>x.id===data.id?{...x,readAt:x.readAt||Date.now()}:x);localStorage.setItem(key,JSON.stringify(r));return {ok:true}}
   if(name==='taskAction'){
@@ -94,6 +160,8 @@ export async function createSparkBackend(cfg,sdk=null){
     }
    });return {ok:true};
   }
+  if(name==='saveTemplate'&&actor.role==='worker')return saveWorkerBase(actor,data);
+  if(name==='ackNotice'){mustAdmin(actor);await F.runTransaction(db,async tx=>{const ref=doc(notices,data.id),snap=await tx.get(ref);if(snap.exists()&&!snap.data().seen)tx.update(ref,{seen:true,seenAt:F.serverTimestamp(),seenBy:actor.id})});return {ok:true}}
   mustAdmin(actor);
   if(name==='saveMember'){
    if(data.id){
@@ -147,6 +215,7 @@ export async function createSparkBackend(cfg,sdk=null){
    const id=data.id||F.doc(bases).id,oldSnap=data.id?await get(bases,id):null,old=oldSnap?.exists()?oldSnap.data():null;
    const member=await get(members,data.raw.assigneeId);if(!member.exists()||!member.data().active||member.data().role!=='worker')throw Error('Responsable inválido.');
    const value=C.configureTemplateStart(C.validateTemplate(data.raw,[member.id],day,id,(old?.version||0)+1),data.raw,old,day);
+   if(old?.workerOwned)Object.assign(value,{workerOwned:true,createdBy:old.createdBy,createdByName:old.createdByName,createdAt:old.createdAt,updatedBy:actor.id,updatedAt:F.serverTimestamp(),scheduleEffectiveDate:C.addDays(day,1)});
    await reconcile(id,range(cur,last),day,config.extra||[],value);return {id};
   }
   if(name==='importSeed'){
