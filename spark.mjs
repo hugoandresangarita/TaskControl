@@ -1,5 +1,5 @@
-import * as C from './core.mjs?v=1.4';
-import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=1.4';
+import * as C from './core.mjs?v=1.5';
+import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=1.5';
 export async function createSparkBackend(cfg,sdk=null){
  const ver='12.6.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
  const [fa,A,F]=sdk||await Promise.all([import(url+'app.js'),import(url+'auth.js'),import(url+'firestore.js')]);
@@ -24,7 +24,7 @@ export async function createSparkBackend(cfg,sdk=null){
    const t=updated||old;
    const member=await tx.get(doc(members,t.assigneeId));
    if(t.active&&(!member.exists()||!member.data().active||member.data().role!=='worker'))throw Error('Responsable inactivo. Reasigna la tarea base.');
-   const ids=new Set(known.map(x=>x.id));for(const month of months)for(const day of C.nominalDates(t,month))ids.add(t.id+'_'+day);
+   const ids=new Set(known.map(x=>x.id));for(const month of months)for(const day of C.nominalDates(t,month,extra))ids.add(t.id+'_'+day);
    const docs=await Promise.all([...ids].map(k=>tx.get(doc(tasks,k))));
    const existing=docs.filter(d=>d.exists()).map(d=>hydrate({...d.data(),id:d.id},extra));
    const changes=C.reconcileTemplate(t,months,existing,day,extra);

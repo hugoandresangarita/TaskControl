@@ -1,6 +1,6 @@
 export const TZ='America/Bogota';
 export const CATEGORIES=['Administración','Cartera y cobros','Finanzas','Jurídico','Oficina','Servicios e inmuebles','Otros'];
-export const FREQUENCIES={monthly:'Mensual',weekly:'Semanal',daily:'Diaria (laboral)',once:'Una vez'};
+export const FREQUENCIES={daily:'Diaria (laboral)',weekly:'Semanal',monthly:'Mensual',once:'Una vez',duration:'Duración predeterminada'};
 export const dateKey=d=>d.toISOString().slice(0,10);
 export const parseDate=s=>new Date(s+'T12:00:00Z');
 export const addDays=(s,n)=>{const d=parseDate(s);d.setUTCDate(d.getUTCDate()+n);return dateKey(d)};
@@ -30,11 +30,31 @@ export function isWorkday(s,extra=[]){return weekday(s)!==0&&!holidayName(s)&&!e
 export function previousWorkday(s,extra=[]){let i=0;while(!isWorkday(s,extra)){s=addDays(s,-1);if(++i>370)throw Error('Calendario sin día laboral disponible')}return s}
 export function nextWorkday(s,extra=[]){let i=0;while(!isWorkday(s,extra)){s=addDays(s,1);if(++i>370)throw Error('Calendario sin día laboral disponible')}return s}
 export function workDelay(due,end,extra=[]){if(!due||!end||end<=due)return 0;let n=0;for(let d=addDays(due,1);d<=end;d=addDays(d,1))if(isWorkday(d,extra))n++;return n}
-export function nominalDates(t,m){
+// A bounded activity follows the standard advance rule, but never leaves its selected duration.
+export function plannedDueDate(t,nominal,extra=[]){
+ const due=previousWorkday(nominal,extra);
+ if(t.frequency!=='duration')return due;
+ if(!validDate(t.durationStart)||!validDate(t.durationEnd)||nominal<t.durationStart||nominal>t.durationEnd)return null;
+ const adjusted=due<t.durationStart?nextWorkday(t.durationStart,extra):due;
+ return adjusted<=t.durationEnd?adjusted:null;
+}
+export function nominalDates(t,m,extra=[]){
  if(t.archived||!t.active||t.startMonth&&m<t.startMonth)return [];
  const [y,mo]=m.split('-').map(Number), n=daysInMonth(y,mo);
  if(t.frequency==='once')return monthKey(t.date||'')===m?[t.date]:[];
  if(t.frequency==='monthly')return [dateOf(m,Math.min(t.day,n))];
+ if(t.frequency==='duration'){
+  if(!validDate(t.durationStart)||!validDate(t.durationEnd)||t.durationStart>t.durationEnd)return [];
+  const first=dateOf(m,1),last=dateOf(m,n),start=t.durationStart>first?t.durationStart:first,end=t.durationEnd<last?t.durationEnd:last;
+  if(start>end)return [];
+  const mode=t.durationMode,anchor=addDays(t.durationStart,-((weekday(t.durationStart)+6)%7)),res=[];
+  for(let date=start;date<=end;date=addDays(date,1)){
+   const week=Math.floor((parseDate(date)-parseDate(anchor))/604800000);
+   const matches=mode==='daily'?isWorkday(date,extra):mode==='weekly'?Array.isArray(t.weekdays)&&t.weekdays.includes(weekday(date))&&week%Number(t.weekInterval||1)===0:mode==='dates'&&Array.isArray(t.durationDates)&&t.durationDates.includes(date);
+   if(matches&&plannedDueDate(t,date,extra))res.push(date);
+  }
+  return res;
+ }
  const res=[];for(let d=1;d<=n;d++){const s=dateOf(m,d);if(t.frequency==='daily'?isWorkday(s):t.weekdays.includes(weekday(s)))res.push(s)}return res
 }
 // Read-only schedule projection; does not generate or write Firestore records.
@@ -45,18 +65,19 @@ export function baseCalendarEntries(templates,month,extra=[]){
  const result=[];
  for(const t of templates){
   if(!t.active||t.archived)continue;
-  for(let m=month;m<=lastMonth;m=shiftMonth(m,1)){
-   for(const nominal of nominalDates(t,m)){
+  const earliest=t.frequency==='duration'&&validDate(t.durationStart)&&t.durationStart<month+'-01'&&monthKey(nextWorkday(t.durationStart,extra))===month?monthKey(t.durationStart):month;
+  for(let m=earliest;m<=lastMonth;m=shiftMonth(m,1)){
+   for(const nominal of nominalDates(t,m,extra)){
     if(t.startDate&&nominal<t.startDate)continue;
-    const dueDate=previousWorkday(nominal,extra);
-    if(monthKey(dueDate)===month)result.push({id:t.id+'_'+nominal,templateId:t.id,title:t.title,assigneeId:t.assigneeId,category:t.category,frequency:t.frequency,nominalDate:nominal,dueDate});
+    const dueDate=plannedDueDate(t,nominal,extra);
+    if(dueDate&&monthKey(dueDate)===month)result.push({id:t.id+'_'+nominal,templateId:t.id,title:t.title,assigneeId:t.assigneeId,category:t.category,frequency:t.frequency,nominalDate:nominal,dueDate});
    }
   }
  }
  return result.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||a.nominalDate.localeCompare(b.nominalDate)||a.title.localeCompare(b.title,'es'));
 }
 export function makeTask(t,nominal,extra=[]){
- return {id:t.id+'_'+nominal,templateId:t.id,period:monthKey(nominal),nominalDate:nominal,dueDate:previousWorkday(nominal,extra),calendarExtra:[...extra],title:t.title,description:t.description,category:t.category,priority:t.priority,assigneeId:t.assigneeId,reviewRequired:t.reviewRequired,version:t.version||1,status:'pending',execution:null,review:null,history:[]};
+ return {id:t.id+'_'+nominal,templateId:t.id,period:monthKey(nominal),nominalDate:nominal,dueDate:plannedDueDate(t,nominal,extra),calendarExtra:[...extra],title:t.title,description:t.description,category:t.category,priority:t.priority,assigneeId:t.assigneeId,reviewRequired:t.reviewRequired,version:t.version||1,status:'pending',execution:null,review:null,history:[]};
 }
 export function taskStatus(t,now,extra=[]){
  if(t.status==='cancelled')return 'cancelled';
@@ -78,12 +99,26 @@ export function validateTemplate(raw,assignees,now,id,version=1){
  if(frequency==='monthly'&&(!Number.isInteger(day)||day<1||day>31))throw Error('Indique un día entre 1 y 31.');
  if(frequency==='weekly'&&(!weekdays.length||weekdays.some(d=>!Number.isInteger(d)||d<1||d>6)))throw Error('Seleccione de lunes a sábado.');
  if(frequency==='once'&&(!validDate(date)||date<now))throw Error('Indique una fecha actual o futura.');
- return {id,title,description,category:raw.category,priority:raw.priority,assigneeId:raw.assigneeId,frequency,day:frequency==='monthly'?day:1,weekdays:frequency==='weekly'?weekdays:[],date:frequency==='once'?date:'',active:raw.active!==false,reviewRequired:raw.reviewRequired!==false,startMonth:monthKey(now),startDate:now,version}
+ let duration={};
+ if(frequency==='duration'){
+  const durationStart=String(raw.durationStart||''),durationEnd=String(raw.durationEnd||''),durationMode=raw.durationMode,weekInterval=Number(raw.weekInterval??1),durationDates=[...new Set((Array.isArray(raw.durationDates)?raw.durationDates:[]).map(String))].sort();
+  if(!validDate(durationStart)||!validDate(durationEnd)||durationEnd<durationStart)throw Error('Indique una fecha de inicio y fin válidas.');
+  if(!['daily','weekly','dates'].includes(durationMode))throw Error('Seleccione cómo se repite dentro de la duración.');
+  if(durationMode==='weekly'&&(!weekdays.length||weekdays.some(d=>!Number.isInteger(d)||d<1||d>6)||!Number.isInteger(weekInterval)||weekInterval<1||weekInterval>52))throw Error('Seleccione días de lunes a sábado y un intervalo de 1 a 52 semanas.');
+  if(durationMode==='dates'&&(!durationDates.length||durationDates.length>366||durationDates.some(d=>!validDate(d)||d<durationStart||d>durationEnd)))throw Error('Seleccione entre 1 y 366 fechas válidas dentro de la duración.');
+  duration={durationStart,durationEnd,durationMode,weekInterval:durationMode==='weekly'?weekInterval:1,durationDates:durationMode==='dates'?durationDates:[]};
+  const probe={...duration,frequency:'duration',active:true,weekdays};
+  let possible=durationMode==='daily'?nextWorkday(durationStart)<=durationEnd:durationMode==='dates'?durationDates.some(d=>plannedDueDate(probe,d)):false;
+  if(durationMode==='weekly')for(let m=monthKey(durationStart),i=0;m<=monthKey(durationEnd)&&i<14&&!possible;m=shiftMonth(m,1),i++)possible=nominalDates(probe,m).length>0;
+  if(!possible)throw Error('No hay días de ejecución hábiles dentro de esta duración. Ajusta las fechas o días seleccionados.');
+
+ }
+ return {id,title,description,category:raw.category,priority:raw.priority,assigneeId:raw.assigneeId,frequency,day:frequency==='monthly'?day:1,weekdays:frequency==='weekly'||frequency==='duration'&&duration.durationMode==='weekly'?weekdays:[],date:frequency==='once'?date:'',active:raw.active!==false,reviewRequired:raw.reviewRequired!==false,startMonth:monthKey(now),startDate:now,version,...duration}
 }
 export function reconcileTemplate(t,months,existing,now,extra=[]){
  const map=new Map(existing.map(x=>[x.id,x])), changes=[];
  for(const month of months){
-  const expected=new Map(nominalDates(t,month).map(n=>[t.id+'_'+n,makeTask(t,n,extra)]));
+  const expected=new Map(nominalDates(t,month,extra).map(n=>[t.id+'_'+n,makeTask(t,n,extra)]));
   for(const [id,fresh] of expected){
    if(t.startDate&&fresh.nominalDate<t.startDate&&!map.has(id))continue;
    const old=map.get(id);
