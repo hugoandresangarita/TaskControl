@@ -258,8 +258,22 @@ export function startBoundaryCorrection(base,task,extra=[]){
  }
  return null;
 }
+// Update instructions even on overdue or returned occurrences, never on closed history.
+export function repairOpenTask(base,task,extra=[]){
+ const boundary=startBoundaryCorrection(base,task,extra),current=boundary||task;
+ if(base.archived||current.templateId!==base.id||!openTask(current)||current.manualCancelled||typeof base.description!=='string'||(current.description??'')===base.description)return boundary;
+ return {...current,description:base.description,history:[...(current.history||[]),{action:'instructionsUpdated',at:null,actor:'Sistema',note:'Instrucciones anteriores: '+(current.description||'Sin instrucciones adicionales')}]};
+}
+export function latestReturn(t){return [...(t.history||[])].reverse().find(e=>e.action==='returned')||null}
+export function matchesTaskList(t,filter,day,extra=[],dates={}){
+ if(t.status==='cancelled')return false;
+ const {month='',from='',to=''}=dates;
+ if(month&&(t.period||monthKey(t.nominalDate||t.dueDate))!==month)return false;
+ if(from&&t.dueDate<from||to&&t.dueDate>to||from&&to&&from>to)return false;
+ return filter==='all'?openTask(t)&&t.dueDate<=day:filter==='late'?openTask(t)&&taskDelay(t,day,extra)>0:filter==='future'?openTask(t)&&t.dueDate>day:filter==='returned'?t.status==='returned':filter==='review'?t.status==='awaitingReview':filter==='done'?['doneWorker','doneAdmin'].includes(t.status):filter==='doneWorker'?t.status==='doneWorker':true;
+}
 export function reconcileTemplate(t,months,existing,now,extra=[]){
- const initial=existing.map(x=>startBoundaryCorrection(t,x,extra));
+ const initial=existing.map(x=>repairOpenTask(t,x,extra));
  const map=new Map(existing.map((x,i)=>[x.id,initial[i]||x])),changes=initial.filter(Boolean);
  existing=[...map.values()];
  for(const month of months){

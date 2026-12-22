@@ -1,4 +1,4 @@
-import {localReminderPlan} from './core.mjs?v=2.6';
+import {localReminderPlan} from './core.mjs?v=2.7';
 const plugin=()=>globalThis.TC_LOCAL_NOTIFICATIONS||globalThis.Capacitor?.Plugins?.LocalNotifications;
 const native=()=>!!plugin()&&!!globalThis.Capacitor?.isNativePlatform?.();
 export function nativeAvailable(){return native()}

@@ -1,7 +1,7 @@
-import * as C from './core.mjs?v=2.6';
-import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=2.6';
+import * as C from './core.mjs?v=2.7';
+import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=2.7';
 export async function createSparkBackend(cfg,sdk=null){
- const ver='12.6.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
+ const ver='12.7.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
  const [fa,A,F]=sdk||await Promise.all([import(url+'app.js'),import(url+'auth.js'),import(url+'firestore.js')]);
  const app=fa.initializeApp(cfg),auth=A.getAuth(app),db=F.getFirestore(app);
  const root=F.doc(db,'companies','main'),members=F.collection(root,'members'),bases=F.collection(root,'templates'),tasks=F.collection(root,'tasks'),notices=F.collection(root,'workerNotices'),settings=F.doc(root,'config','settings');
@@ -44,11 +44,11 @@ export async function createSparkBackend(cfg,sdk=null){
    if(updated||changes.length)tx.update(settings,{revision:(lock.data().revision||0)+1,...(move?{distributionOrder:move.order}:{})});
   });
  }
- // Repair legacy occurrences only when an administrator synchronizes, with transactional
+ // Repair legacy dates and open instructions when an administrator synchronizes, with transactional
  // rechecks to preserve executions that may have been registered in another session.
- async function repairStartBoundaries(templates,activity,extra){
+ async function repairOpenOccurrences(templates,activity,extra){
   const basesById=new Map(templates.map(t=>[t.id,t]));
-  const candidates=activity.filter(t=>basesById.has(t.templateId)&&C.startBoundaryCorrection(basesById.get(t.templateId),t,extra));
+  const candidates=activity.filter(t=>basesById.has(t.templateId)&&C.repairOpenTask(basesById.get(t.templateId),t,extra));
   const changes=new Map();
   for(let i=0;i<candidates.length;i+=100){
    const part=candidates.slice(i,i+100);
@@ -57,7 +57,7 @@ export async function createSparkBackend(cfg,sdk=null){
     const [baseSnaps,taskSnaps,lock]=await Promise.all([Promise.all(baseIds.map(id=>tx.get(doc(bases,id)))),Promise.all(part.map(t=>tx.get(doc(tasks,t.id)))),tx.get(settings)]);
     const current=new Map(baseSnaps.filter(s=>s.exists()).map(s=>[s.id,{...s.data(),id:s.id}]));
     const fixed=[];
-    for(const snap of taskSnaps){if(!snap.exists())continue;const raw=hydrate({...snap.data(),id:snap.id},extra),base=current.get(raw.templateId);if(!base)continue;const next=C.startBoundaryCorrection(base,raw,extra);if(next){const stamped=stamp(next);tx.set(doc(tasks,next.id),stamped);fixed.push(stamped)}}
+    for(const snap of taskSnaps){if(!snap.exists())continue;const raw=hydrate({...snap.data(),id:snap.id},extra),base=current.get(raw.templateId);if(!base)continue;const next=C.repairOpenTask(base,raw,extra);if(next){const stamped=stamp(next);tx.set(doc(tasks,next.id),stamped);fixed.push(stamped)}}
     if(fixed.length)tx.update(settings,{revision:(lock.data().revision||0)+1});
     return fixed;
    });
@@ -137,7 +137,7 @@ export async function createSparkBackend(cfg,sdk=null){
    const extra=config.extra||[];
    if(actor.role==='admin'){const legacy=t.docs.filter(d=>!d.data().dueAt);for(let i=0;i<legacy.length;i+=350){const batch=F.writeBatch(db);for(const d of legacy.slice(i,i+350))batch.update(d.ref,{dueAt:F.Timestamp.fromMillis(C.dueStartMs(d.data().dueDate)),calendarExtra:d.data().calendarExtra||extra});await batch.commit()}}
    let activity=rows(t).map(x=>hydrate(x,extra));
-   if(actor.role==='admin')activity=await repairStartBoundaries(b?rows(b):[],activity,extra);
+   if(actor.role==='admin')activity=await repairOpenOccurrences(b?rows(b):[],activity,extra);
    const latest=await me();
    if(latest.role!==actor.role)throw Error('Tu perfil cambió. Inicia sesión nuevamente.');
    return {actor:latest,model:{members:r?rows(r):[latest],templates:b?rows(b):[],notices:adminNotices,tasks:activity,extra,startMonth:config.startMonth||'',distributionOrder:config.distributionOrder||{},reminders:localInbox(latest,activity,extra)}};

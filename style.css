@@ -197,3 +197,25 @@
 #dialog .task-instructions{margin:14px 0;padding:14px 16px;border:1px solid #dbe5df;border-radius:10px;background:#f5f8f5}
 #dialog .task-instructions h3{margin:0 0 7px;font-size:14px;font-weight:700;color:#244d39}
 #dialog .task-instructions-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.5;margin:0}
+
+/* V2.7 — task list dates, actionable dashboard counters and returned activities. */
+.stat-link{display:block;width:100%;font:inherit;text-align:left;color:inherit;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.stat-link .label,.stat-link .value,.stat-link small{display:block}
+.stat-link:hover{border-color:#72a995;box-shadow:0 2px 9px #244d3914}
+.stat-link:focus-visible,.returned-dashboard:focus-visible{outline:2px solid #20634f;outline-offset:2px}
+.task-dates{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.task-dates label{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:650;color:#405a50}
+.task-dates input{min-width:135px}
+.task-dates>button{align-self:flex-end;min-height:36px}
+.pill.returned,.status-returned{background:#ede2fa;color:#63329a;border-color:#8d54bd;font-weight:750}
+.task-row.task-returned{background:#faf5ff;border-left:4px solid #9358c4}
+.return-filter:not(.active){border-color:#b68dd7;color:#63329a;background:#f4eafb}
+.returned-dashboard{display:flex;align-items:center;justify-content:space-between;width:100%;border:1px solid #ba94d8;border-left:5px solid #8d54bd;background:#f5ebff;color:#592a86;padding:13px 16px;margin:0 0 16px;gap:12px;border-radius:10px;text-align:left;font:inherit;cursor:pointer}
+.task-correction{margin:14px 0;padding:14px 16px;border-radius:10px;border:1px solid #c7abe0;border-left:5px solid #8d54bd;background:#f6ecff;color:#512878}
+.task-correction h3{font-size:15px;margin:0 0 8px}
+.correction-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.5}
+.task-correction small{display:block;margin-top:8px;color:#775790;font-size:12px}
+@media(max-width:600px){.task-dates label{flex:1 1 42%;min-width:0}.task-dates input{width:100%;min-width:0}.returned-dashboard{align-items:flex-start;flex-direction:column;gap:4px}}
+/* Actual instructions stand out; empty instructions retain their neutral appearance. */
+#dialog .task-instructions.has-instructions{background:#fff3ce;border-color:#e2b74c;border-left:5px solid #d69e21;color:#5d3e0a}
+#dialog .task-instructions.has-instructions h3{color:#80530b;font-size:15px}
