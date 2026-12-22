@@ -123,6 +123,17 @@ export function monthlyDistribution(templates,order={}){
  for(const list of weekdays)list.sort(alpha);
  return {days,weekdays};
 }
+// Reference month with all recurring workloads, no real calendar dates invented.
+export function referenceMonthDistribution(templates,order={},firstWeekday=1){
+ const {days,weekdays}=monthlyDistribution(templates,order);
+ const first=Number.isInteger(firstWeekday)&&firstWeekday>=0&&firstWeekday<=6?firstWeekday:1;
+ const offset=(first+6)%7;
+ return days.map((fixed,i)=>{
+  const weekday=(first+i)%7,week=Math.floor((offset+i)/7);
+  const recurring=weekday===0?[]:weekdays[weekday-1].filter(t=>t.frequency!=='duration'||week%(t.weekInterval||1)===0);
+  return {day:i+1,weekday,items:[...fixed,...recurring.map(t=>({...t,referenceRoutine:true}))]};
+ });
+}
 export function makeTask(t,nominal,extra=[]){
  return {id:t.id+'_'+nominal,templateId:t.id,period:monthKey(nominal),nominalDate:nominal,dueDate:plannedDueDate(t,nominal,extra),calendarExtra:[...extra],title:t.title,description:t.description,category:t.category,priority:t.priority,assigneeId:t.assigneeId,reviewRequired:t.reviewRequired,version:t.version||1,status:'pending',execution:null,review:null,history:[]};
 }

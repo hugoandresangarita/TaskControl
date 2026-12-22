@@ -66,7 +66,7 @@
 .base-calendar-detail-row{grid-template-columns:minmax(0,1fr) 125px auto}
 @media(max-width:720px){.base-calendar-content{padding:8px}.base-calendar{min-width:980px}.calendar .base-day-cell{min-height:125px;overflow:visible;padding:6px}.base-cal-meta{font-size:10px}.base-calendar-detail-row{grid-template-columns:minmax(0,1fr) auto}.base-calendar-toolbar h2{font-size:16px}.base-calendar-detail-row .task-actions{max-width:none}}
 
-/* V1.8 — more width for task titles, vertical actions */
+/* V1.9 — more width for task titles, vertical actions */
 .panel{min-width:0;container-type:inline-size}
 .task-row:not(.base-calendar-detail-row){grid-template-columns:minmax(0,1fr) minmax(80px,100px) minmax(75px,99px) 82px;gap:9px}
 .task-row .task-actions{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:5px;max-width:none;min-width:0}
@@ -102,7 +102,7 @@
 .picker-summary{font-size:12px;margin:10px 0 0}
 #durationDateList{margin:10px 0;max-height:125px;overflow:auto}
 
-/* V1.8 — nominal monthly workload and editable calendar entries */
+/* V1.9 — nominal monthly workload and editable calendar entries */
 .base-day-cell{display:flex;flex-direction:column;align-items:stretch;text-align:left;cursor:pointer}
 .base-day-hit{background:none;border:0;padding:0;text-align:left;color:inherit;font:inherit;cursor:pointer}
 .base-edit-entry{font-family:inherit;text-align:left;border-top:0;border-right:0;border-bottom:0;cursor:pointer}
@@ -117,7 +117,7 @@
 .distribution-weekday .count{font-size:11px;color:#385a49;background:#e2eee5;padding:2px 5px;border-radius:5px}
 #distribution-top{scroll-margin-top:16px}
 
-/* V1.8 — consistent semantic colors for task categories, distinct from status. */
+/* V1.9 — consistent semantic colors for task categories, distinct from status. */
 .category-admin{background:#e3edfc;border-color:#4779bd;color:#244875}
 .category-collections{background:#fff0d6;border-color:#c17c21;color:#784608}
 .category-finance{background:#dcefe3;border-color:#38865b;color:#20563a}
@@ -134,3 +134,12 @@
 .distribution-cell.monthly-drop-target{background:#eef8ef;outline:2px dashed #39855e;outline-offset:-2px}
 .monthly-draggable.drop-before{box-shadow:0 -3px 0 #20634f}
 .monthly-draggable.drop-after{box-shadow:0 3px 0 #20634f}
+
+/* V1.9 — complete reference month with all weekly and daily workloads */
+.distribution-reference-toolbar label{font-weight:600;font-size:13px}
+.distribution-weekday-name{font-size:10px;font-weight:500;color:#62756a;white-space:normal}
+.distribution-calendar .distribution-cell.nonwork .base-day-hit b{color:#8a7567}
+.distribution-calendar .distribution-cell.nonwork{background:#f3f4f0}
+.distribution-calendar .distribution-cell{min-height:115px}
+.template-dialog-footer{flex-wrap:wrap}
+.template-dialog-footer .danger{margin-right:auto}
