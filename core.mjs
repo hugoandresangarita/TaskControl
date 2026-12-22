@@ -37,6 +37,24 @@ export function nominalDates(t,m){
  if(t.frequency==='monthly')return [dateOf(m,Math.min(t.day,n))];
  const res=[];for(let d=1;d<=n;d++){const s=dateOf(m,d);if(t.frequency==='daily'?isWorkday(s):t.weekdays.includes(weekday(s)))res.push(s)}return res
 }
+// Read-only schedule projection; does not generate or write Firestore records.
+export function baseCalendarEntries(templates,month,extra=[]){
+ if(!validMonth(month))return [];
+ const end=dateOf(month,daysInMonth(Number(month.slice(0,4)),Number(month.slice(5)))),
+  lastMonth=monthKey(nextWorkday(addDays(end,1),extra));
+ const result=[];
+ for(const t of templates){
+  if(!t.active||t.archived)continue;
+  for(let m=month;m<=lastMonth;m=shiftMonth(m,1)){
+   for(const nominal of nominalDates(t,m)){
+    if(t.startDate&&nominal<t.startDate)continue;
+    const dueDate=previousWorkday(nominal,extra);
+    if(monthKey(dueDate)===month)result.push({id:t.id+'_'+nominal,templateId:t.id,title:t.title,assigneeId:t.assigneeId,category:t.category,frequency:t.frequency,nominalDate:nominal,dueDate});
+   }
+  }
+ }
+ return result.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||a.nominalDate.localeCompare(b.nominalDate)||a.title.localeCompare(b.title,'es'));
+}
 export function makeTask(t,nominal,extra=[]){
  return {id:t.id+'_'+nominal,templateId:t.id,period:monthKey(nominal),nominalDate:nominal,dueDate:previousWorkday(nominal,extra),calendarExtra:[...extra],title:t.title,description:t.description,category:t.category,priority:t.priority,assigneeId:t.assigneeId,reviewRequired:t.reviewRequired,version:t.version||1,status:'pending',execution:null,review:null,history:[]};
 }

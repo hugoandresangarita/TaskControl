@@ -44,3 +44,24 @@
 .cal-entry.blue{background:#e4edf9;color:#42618b;border-color:#6489b5}
 .cal-more{font-size:10px;color:#65796e}
 @media(max-width:720px){.hero-actions{justify-content:flex-start}.hero-actions .button{margin-top:8px}.calendar-title input{max-width:110px}.calendar .day-cell{min-height:107px}.cal-entry{font-size:9px;padding:2px 1px}.cal-entry:nth-of-type(n+4){display:none}.calendar .cal-more{font-size:9px}.template-actions{flex-wrap:wrap}.task-row .task-actions{max-width:170px}.task-row .task-actions .button{padding:6px 7px}}
+
+/* V1.4 — full calendar for recurring templates */
+.calendar-detail{scroll-margin-top:16px;outline:none}
+#calendar-top,#base-calendar-top{scroll-margin-top:16px}
+.base-calendar-toolbar h2{font-size:18px;margin:0;text-transform:capitalize;min-width:125px;text-align:center}
+.base-cal-note{font-size:12px;margin:6px 0 13px}
+.base-calendar-scroll{overflow-x:auto;overscroll-behavior-inline:contain;padding:4px}
+.base-calendar{min-width:1020px;gap:6px;align-items:stretch}
+.base-day-cell{min-height:140px;max-height:none;overflow:visible;gap:5px;padding:7px;align-self:stretch;border-radius:8px}
+.base-day-header{display:flex;justify-content:space-between;align-items:center;gap:4px;width:100%;margin-bottom:2px}
+.base-calendar .base-day-cell .count{font-variant-numeric:tabular-nums;min-width:20px;text-align:center;color:#385a49;background:#e2eee5}
+.base-cal-entry{display:flex;flex-direction:column;gap:3px;padding:5px 6px;border-radius:5px;border-left:3px solid;white-space:normal;overflow:visible;overflow-wrap:anywhere;width:100%;line-height:1.3;font-size:11px;min-width:0;color:#263b32}
+.base-cal-name{font-weight:650;white-space:normal;overflow-wrap:anywhere}
+.base-cal-meta{font-size:10px;opacity:.85}
+.base-key{display:inline-block;border-left:3px solid;border-radius:5px;padding:5px 9px;font-size:12px}
+.base-daily{background:#e2eee5;border-color:#468267;color:#23533d}
+.base-weekly{background:#e4edf9;border-color:#668dc0;color:#35557d}
+.base-monthly{background:#f7edd8;border-color:#bf9343;color:#825815}
+.base-once{background:#eee6f5;border-color:#9175ac;color:#634481}
+.base-calendar-detail-row{grid-template-columns:minmax(0,1fr) 125px auto}
+@media(max-width:720px){.base-calendar-content{padding:8px}.base-calendar{min-width:980px}.calendar .base-day-cell{min-height:125px;overflow:visible;padding:6px}.base-cal-meta{font-size:10px}.base-calendar-detail-row{grid-template-columns:minmax(0,1fr) auto}.base-calendar-toolbar h2{font-size:16px}.base-calendar-detail-row .task-actions{max-width:none}}
