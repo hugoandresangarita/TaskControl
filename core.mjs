@@ -427,20 +427,15 @@ export function localReminderPlan(member,tasks,instant=Date.now(),extra=[],limit
  return result;
 }
 
-// Worker-owned bases are editable only by their creator, while still assigned to that creator.
-export const canEditBase=(t,actor)=>!!t&&!t.archived&&(actor?.role==='admin'||actor?.role==='worker'&&t.createdBy===actor.id&&t.assigneeId===actor.id&&t.active);
+// Only administrators may change an existing base. Workers may generate their own new occurrences.
+export const canEditBase=(t,actor)=>!!t&&!t.archived&&actor?.role==='admin';
+export const canGenerateOwnBase=(t,actor)=>!!t&&t.active&&!t.archived&&t.workerOwned===true&&actor?.role==='worker'&&actor.active&&t.createdBy===actor.id&&t.assigneeId===actor.id;
 export function workerBaseValue(raw,old,actor,day,id){
- if(actor?.role!=='worker'||!actor.active||old&&!canEditBase(old,actor))throw Error('Solo puedes editar las tareas que creaste y tienes asignadas.');
- if(old&&old.version!==Number(raw.expectedVersion))throw Error('La tarea cambió; actualiza y vuelve a editarla.');
- const value=configureTemplateStart(validateTemplate({...raw,assigneeId:actor.id,active:true,reviewRequired:true},[actor.id],day,id,(old?.version||0)+1),raw,old,day);
- delete value.monthlyDayHistory;
- return {...value,active:true,reviewRequired:true,createdBy:actor.id,createdByName:old?.createdByName||actor.name,createdAt:old?.createdAt??null,updatedBy:actor.id,updatedAt:null,workerOwned:true,scheduleEffectiveDate:old?addDays(day,1):day};
+ if(actor?.role!=='worker'||!actor.active||old)throw Error('Solo el administrador puede editar tareas base existentes.');
+ const value=configureTemplateStart(validateTemplate({...raw,assigneeId:actor.id,active:true,reviewRequired:true},[actor.id],day,id,1),raw,null,day);
+ return {...value,active:true,reviewRequired:true,createdBy:actor.id,createdByName:actor.name,createdAt:null,updatedBy:actor.id,updatedAt:null,workerOwned:true,scheduleEffectiveDate:day};
 }
 export function workerOccurrenceChanges(base,months,existing,day,extra=[]){
- // Today's and past deadlines are frozen; future schedule changes never erase history.
- return reconcileTemplate(base,months,existing,day,extra).filter(t=>{
-  const old=existing.find(x=>x.id===t.id);
-  if(old)return old.dueDate>day&&(t.status==='cancelled'||t.dueDate>day)&&['pending','cancelled'].includes(old.status)&&!old.manualCancelled&&!old.assigneeOverride&&!old.execution&&!old.history?.some(h=>h.action==='completed');
-  return t.status==='pending'&&t.dueDate>=day;
- }).map(t=>{const old=existing.find(x=>x.id===t.id);return old?{...t,history:old.history||[],version:base.version}:t});
+ const ids=new Set(existing.map(t=>t.id));
+ return reconcileTemplate(base,months,existing,day,extra).filter(t=>!ids.has(t.id)&&t.status==='pending'&&t.dueDate>=day);
 }
