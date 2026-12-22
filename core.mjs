@@ -131,8 +131,29 @@ export function referenceMonthDistribution(templates,order={},firstWeekday=1){
  return days.map((fixed,i)=>{
   const weekday=(first+i)%7,week=Math.floor((offset+i)/7);
   const recurring=weekday===0?[]:weekdays[weekday-1].filter(t=>t.frequency!=='duration'||week%(t.weekInterval||1)===0);
-  return {day:i+1,weekday,items:[...fixed,...recurring.map(t=>({...t,referenceRoutine:true}))]};
+  const items=[...fixed,...recurring.map(t=>({...t,referenceRoutine:true}))];
+  const ranks=new Map((Array.isArray(order[String(i+1)])?order[String(i+1)]:[]).map((id,n)=>[id,n]));
+  items.sort((a,b)=>(ranks.get(a.templateId)??Infinity)-(ranks.get(b.templateId)??Infinity));
+  return {day:i+1,weekday,items};
  });
+}
+// Per-day display order of every card. Only a monthly base can cross days.
+export function referenceReorder(order,templates,id,sourceDay,targetDay,beforeId='',firstWeekday=1){
+ if(![sourceDay,targetDay].every(d=>Number.isInteger(d)&&d>=1&&d<=31)||!Number.isInteger(firstWeekday)||firstWeekday<0||firstWeekday>6)throw Error('Día de referencia inválido.');
+ const source=templates.find(t=>t.id===id);
+ const projection=referenceMonthDistribution(templates,order,firstWeekday);
+ if(!source||!source.active||source.archived||!projection[sourceDay-1].items.some(t=>t.templateId===id))throw Error('La tarea no está en este día; actualiza la vista.');
+ if(sourceDay!==targetDay&&source.frequency!=='monthly')throw Error('Solo las tareas mensuales pueden cambiar de día. Las demás se pueden ordenar dentro del mismo día.');
+ const result=Object.fromEntries(Object.entries(order||{}).filter(([k,v])=>/^([1-9]|[12][0-9]|3[01])$/.test(k)&&Array.isArray(v)).map(([k,v])=>[k,[...new Set(v)]]));
+ const target=projection[targetDay-1].items.map(x=>x.templateId).filter(x=>x!==id);
+ if(beforeId&&beforeId!==id&&!target.includes(beforeId))throw Error('La posición cambió; actualiza la vista.');
+ if(beforeId===id&&sourceDay===targetDay)return result;
+ const index=target.indexOf(beforeId);target.splice(index<0?target.length:index,0,id);
+ if(sourceDay!==targetDay)result[String(sourceDay)]=(result[String(sourceDay)]||[]).filter(x=>x!==id);
+ // Keep saved positions of routines absent in the chosen weekday alignment.
+ const hidden=(result[String(targetDay)]||[]).filter(x=>x!==id&&!target.includes(x));
+ result[String(targetDay)]=[...target,...hidden];
+ return result;
 }
 export function makeTask(t,nominal,extra=[]){
  return {id:t.id+'_'+nominal,templateId:t.id,period:monthKey(nominal),nominalDate:nominal,dueDate:plannedDueDate(t,nominal,extra),calendarExtra:[...extra],title:t.title,description:t.description,category:t.category,priority:t.priority,assigneeId:t.assigneeId,reviewRequired:t.reviewRequired,version:t.version||1,status:'pending',execution:null,review:null,history:[]};

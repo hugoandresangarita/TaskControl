@@ -1,5 +1,5 @@
-import * as C from './core.mjs?v=1.9';
-import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=1.9';
+import * as C from './core.mjs?v=2.0';
+import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=2.0';
 export async function createSparkBackend(cfg,sdk=null){
  const ver='12.6.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
  const [fa,A,F]=sdk||await Promise.all([import(url+'app.js'),import(url+'auth.js'),import(url+'firestore.js')]);
@@ -24,7 +24,8 @@ export async function createSparkBackend(cfg,sdk=null){
    if(updated&&!old&&updated.version!==1)throw Error('Registro ya modificado.');
    if(move){
     if(!old||!old.active||old.archived||old.frequency!=='monthly'||(old.version||1)!==move.version)throw Error('La tarea cambió; actualiza antes de moverla.');
-    const distributionOrder=C.distributionReorder(lock.data().distributionOrder||{},move.templates.map(t=>t.id===id?old:t),id,move.day,move.beforeId);
+    const roster=move.templates.map(t=>t.id===id?old:t);
+    const distributionOrder=move.sourceDay==null?C.distributionReorder(lock.data().distributionOrder||{},roster,id,move.day,move.beforeId):C.referenceReorder(lock.data().distributionOrder||{},roster,id,move.sourceDay,move.day,move.beforeId,move.firstWeekday);
     if(Number(old.day)===move.day){tx.update(settings,{distributionOrder});return}
     // Transaction will read the actual current occurrence before deciding when the change takes effect.
     updated={...old,day:move.day,version:(old.version||1)+1};move.order=distributionOrder;
@@ -125,10 +126,20 @@ export async function createSparkBackend(cfg,sdk=null){
     tx.update(settings,{revision:(lock.data().revision||0)+1});
    });return {ok:true};
   }
+  if(name==='reorderReferenceDay'){
+   const templates=rows(await rquery(bases)),id=String(data.id||''),day=Number(data.day),first=Number(data.firstWeekday),beforeId=String(data.beforeId||'');
+   await F.runTransaction(db,async tx=>{
+    const [snap,lock]=await Promise.all([tx.get(doc(bases,id)),tx.get(settings)]);
+    if(!snap.exists()||(snap.data().version||1)!==Number(data.version))throw Error('La tarea cambió; actualiza antes de moverla.');
+    const current={...snap.data(),id},roster=templates.map(t=>t.id===id?current:t);
+    const distributionOrder=C.referenceReorder(lock.data().distributionOrder||{},roster,id,day,day,beforeId,first);
+    tx.update(settings,{distributionOrder});
+   });return {ok:true};
+  }
   if(name==='moveMonthlyTemplate'){
    const config=await cfgRead(),day=C.todayBogota(),cur=C.monthKey(day),last=config.generatedThrough&&config.generatedThrough>C.shiftMonth(cur,3)?config.generatedThrough:C.shiftMonth(cur,3);
    const templates=rows(await rquery(bases));
-   await reconcile(data.id,range(cur,last),day,config.extra||[],null,{day:Number(data.day),beforeId:String(data.beforeId||''),version:Number(data.version),templates});
+   await reconcile(data.id,range(cur,last),day,config.extra||[],null,{day:Number(data.day),beforeId:String(data.beforeId||''),version:Number(data.version),templates,sourceDay:data.sourceDay==null?null:Number(data.sourceDay),firstWeekday:data.firstWeekday==null?1:Number(data.firstWeekday)});
    return {ok:true};
   }
   if(name==='saveTemplate'){

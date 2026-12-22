@@ -1,4 +1,4 @@
-import * as C from './core.mjs?v=1.9';
+import * as C from './core.mjs?v=2.0';
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const app=$('#app'),dlg=$('#dialog');let model={members:[],templates:[],tasks:[],extra:[],reminders:[]},actor=null,mode='demo',backend=null,nav='dashboard',filter='all',query='',catFilter='',personFilter='',reportPeriod='all',reportPerson='',calendarMonth=C.monthKey(C.todayBogota()),selectedDay=C.todayBogota(),reportMonth=calendarMonth,showArchived=false,calendarPerson='',baseView='list',baseCalendarMonth=calendarMonth,baseSelectedDay=selectedDay,distributionDay=1,distributionFirstWeekday=1,refreshing=null,authEpoch=0,busy=false,installPrompt=null,toastTimer;
 const now=()=>C.todayBogota(), admin=()=>actor?.role==='admin', extra=()=>model.extra||[], person=id=>model.members.find(x=>x.id===id)?.name||'Colaborador';
@@ -40,7 +40,7 @@ async function startDemo(){
 async function loadCloud(){
  const cfg=window.TASKCONTROL_FIREBASE;if(!cfg?.apiKey||!cfg?.projectId){return startDemo()}
  mode='cloud';app.innerHTML='<div class="loading">Conectando con Firebase Spark…</div>';
- const {createSparkBackend}=await import('./spark.mjs?v=1.9');backend=await createSparkBackend(cfg);
+ const {createSparkBackend}=await import('./spark.mjs?v=2.0');backend=await createSparkBackend(cfg);
  backend.onAuth(async u=>{const epoch=++authEpoch;if(!u){await backend.disableLocal().catch(()=>{});actor=null;model={members:[],templates:[],tasks:[],extra:[],reminders:[]};nav='dashboard';renderLogin();return}try{await refresh();if(epoch!==authEpoch||actor?.id!==u.uid)return;render()}catch(err){if(epoch!==authEpoch)return;actor=null;model={members:[],templates:[],tasks:[],extra:[],reminders:[]};if(['permission-denied','unauthenticated'].includes(err.code)){renderLogin('Tu cuenta no tiene acceso.');await backend.logout().catch(()=>{})}else{app.innerHTML='<div class="login"><div class="login-card"><h1>Sin conexión o configuración pendiente</h1><p>'+esc(err.message||'Conecta el dispositivo a Internet.')+'</p><button class="button" onclick="location.reload()">Reintentar</button><button class="button" data-action="logout">Cerrar sesión</button></div></div>'}}})
 }
 function renderLogin(error=''){
@@ -62,7 +62,7 @@ function navHTML(mobile=false){
 }
 function render(){
  if(!actor)return;let menu='<aside class="sidebar"><div class="logo"><b>✓</b><span>TaskControl<span style="color:#dff277"> Pro</span><small>Gestión empresarial</small></span></div><nav class="nav">'+navHTML()+'</nav><div class="sidebar-foot"><div class="user"><span class="avatar">'+esc(actor.name.slice(0,1))+'</span><div><strong>'+esc(actor.name)+'</strong>'+(admin()?'Administrador':'Colaborador')+'</div></div>'+(mode==='demo'?'<label>Simular usuario<select id="role">'+available().map(x=>'<option value="'+esc(x.id)+'" '+(x.id===actor.id?'selected':'')+'>'+esc(x.name)+' · '+(x.role==='admin'?'Admin':'Colaborador')+'</option>').join('')+'</select></label>':'<button class="smallbtn" data-action="logout">Cerrar sesión</button>')+'</div></aside>';
- app.innerHTML='<div class="layout">'+menu+'<main class="main"><header class="top"><div><p class="eyebrow">TaskControl Pro V1.9 · Spark</p><h1>'+esc(pageName())+'</h1><p class="subtitle">'+esc(dateText(now()))+'</p></div><div class="top-actions"><span class="statusline"><span class="dot '+(mode==='demo'?'demo':'')+'"></span>'+(mode==='demo'?'Demostración local':'Firebase')+'</span><button class="button" data-action="refresh" title="Actualizar datos">↻ Actualizar</button><button class="button mobile-only" data-action="account">Cuenta</button></div></header><div id="view"></div></main><nav class="mobile-nav">'+navHTML(true)+'</nav></div>';
+ app.innerHTML='<div class="layout">'+menu+'<main class="main"><header class="top"><div><p class="eyebrow">TaskControl Pro V2.0 · Spark</p><h1>'+esc(pageName())+'</h1><p class="subtitle">'+esc(dateText(now()))+'</p></div><div class="top-actions"><span class="statusline"><span class="dot '+(mode==='demo'?'demo':'')+'"></span>'+(mode==='demo'?'Demostración local':'Firebase')+'</span><button class="button" data-action="refresh" title="Actualizar datos">↻ Actualizar</button><button class="button mobile-only" data-action="account">Cuenta</button></div></header><div id="view"></div></main><nav class="mobile-nav">'+navHTML(true)+'</nav></div>';
  if($('#role'))$('#role').onchange=e=>{actor=model.members.find(x=>x.id===e.target.value);sessionStorage.setItem('tc-role',actor.id);nav='dashboard';filter='all';query='';catFilter='';personFilter='';render()};
  renderView()
 }
@@ -126,7 +126,7 @@ function freq(t){
 function templateRows(){const arr=model.templates.filter(t=>match(t)&&(showArchived?!!t.archived:!t.archived)).sort((a,b)=>a.frequency.localeCompare(b.frequency)||a.day-b.day||a.title.localeCompare(b.title,'es'));return arr.length?arr.map((t,i)=>'<article class="template-row"><span class="seq">'+String(i+1).padStart(2,'0')+'</span><div><div class="task-title">'+esc(t.title)+'</div><div class="task-meta"><span class="category-tag '+C.categoryColor(t.category)+'">'+esc(t.category||'Otros')+'</span> · '+esc(person(t.assigneeId))+(t.archived?' · Motivo: '+esc(t.archiveNote||'—'):'')+'</div></div><div class="template-period task-date">'+esc(freq(t))+(t.frequency!=='duration'&&(t.startDate||t.startMonth)?'<small>Inicio: '+C.displayDate(t.startDate||t.startMonth+'-01')+'</small>':'')+'</div><div class="template-state"><span class="pill '+(t.active&&!(t.frequency==='duration'&&t.durationEnd<now())?'green':'gray')+'">'+(t.archived?'Eliminada':t.active&&t.frequency==='duration'&&t.durationEnd<now()?'Finalizada':t.active?'Activa':'Inactiva')+'</span></div><div class="template-actions">'+(t.archived?'<span class="muted" title="'+esc(t.archiveNote||'')+'">Archivada</span>':'<button class="button small" data-action="edit-template" data-id="'+esc(t.id)+'">Editar</button><button class="button small danger" data-action="delete-template" data-id="'+esc(t.id)+'">Eliminar</button>')+'</div></article>').join(''):'<div class="empty">No se encontraron tareas base.</div>'}
 function categoryLegend(){return '<div class="cal-legend category-legend" aria-label="Colores por categoría">'+C.CATEGORIES.map(c=>'<span class="base-key '+C.categoryColor(c)+'">'+esc(c)+'</span>').join('')+'</div>'}
 function baseEditEntry(t,meta='',movable=false){
- return '<button type="button" class="base-cal-entry base-edit-entry '+C.categoryColor(t.category)+(movable&&t.frequency==='monthly'?' monthly-draggable':'')+'" '+(movable&&t.frequency==='monthly'?'draggable="true" data-monthly-drag="'+esc(t.templateId)+'" title="Arrastra para cambiar el día o el orden; toca para editar" ':'')+'data-action="edit-template" data-id="'+esc(t.templateId)+'" aria-label="Editar '+esc(t.title)+'"><span class="base-cal-name">'+esc(t.title)+'</span><span class="base-cal-meta">'+esc(person(t.assigneeId))+' · '+esc(t.category||'Otros')+' · '+esc(C.FREQUENCIES[t.frequency]||'')+(meta?' · '+esc(meta):'')+'</span></button>';
+ return '<button type="button" class="base-cal-entry base-edit-entry '+C.categoryColor(t.category)+(movable?' reference-draggable':'')+'" '+(movable?'draggable="true" data-reference-drag="'+esc(t.templateId)+'" title="'+(t.frequency==='monthly'?'Arrastra para cambiar el día o el orden':'Arrastra arriba o abajo dentro del mismo día')+'; toca para editar" ':'')+'data-action="edit-template" data-id="'+esc(t.templateId)+'" aria-label="Editar '+esc(t.title)+'"><span class="base-cal-name">'+(movable?'<span class="reference-grip" aria-hidden="true">⠿</span> ':'')+esc(t.title)+'</span><span class="base-cal-meta">'+esc(person(t.assigneeId))+' · '+esc(t.category||'Otros')+' · '+esc(C.FREQUENCIES[t.frequency]||'')+(meta?' · '+esc(meta):'')+'</span></button>';
 }
 function distributionMeta(t){
  if(t.dates?.length)return t.dates.map(C.displayDate).join(', ');
@@ -156,7 +156,7 @@ function baseCalendarGrid(){
 }
 function templatesView(){
  const toolbar='<div class="toolbar"><button class="button primary" data-action="new-template">+ Nueva tarea base</button>'+(mode==='cloud'?'<button class="button" data-action="import-seed">Importar archivo inicial</button>':'')+'<span class="base-count">'+model.templates.filter(t=>t.active&&!t.archived).length+' activas</span></div><div class="toolbar task-view-switch"><button class="chip '+(baseView==='list'?'active':'')+'" data-action="base-list">☷ Lista</button><button class="chip '+(baseView==='calendar'?'active':'')+'" data-action="base-calendar">▦ Calendario</button><button class="chip '+(baseView==='distribution'?'active':'')+'" data-action="base-distribution">Distribución mensual</button>'+(baseView==='list'?'<button class="chip '+(showArchived?'active':'')+'" data-action="toggle-archived">'+(showArchived?'Ver vigentes':'Eliminadas ('+model.templates.filter(t=>t.archived).length+')')+'</button>':'')+'</div>';
- if(baseView==='distribution')return toolbar+searchToolbar()+'<div class="toolbar distribution-reference-toolbar"><label for="distributionFirstWeekday">El día 1 cae en:</label><select id="distributionFirstWeekday">'+[[1,'Lunes'],[2,'Martes'],[3,'Miércoles'],[4,'Jueves'],[5,'Viernes'],[6,'Sábado'],[0,'Domingo']].map(([n,name])=>'<option value="'+n+'" '+(n===distributionFirstWeekday?'selected':'')+'>'+name+'</option>').join('')+'</select></div>'+categoryLegend()+'<p class="muted base-cal-note">Mes de referencia de 31 días: muestra juntos los días fijos y las rutinas diarias y semanales. No aplica festivos ni fechas de inicio; las rutinas temporales muestran su intervalo y las fechas únicas o específicas llevan su fecha real. Las semanas alternas se cuentan desde la primera semana de referencia. Arrastra solo las mensuales; toca una tarea para editarla o el recuadro para ver el detalle.</p><div id="list">'+distributionGrid()+'</div>';
+ if(baseView==='distribution')return toolbar+searchToolbar()+'<div class="toolbar distribution-reference-toolbar"><label for="distributionFirstWeekday">El día 1 cae en:</label><select id="distributionFirstWeekday">'+[[1,'Lunes'],[2,'Martes'],[3,'Miércoles'],[4,'Jueves'],[5,'Viernes'],[6,'Sábado'],[0,'Domingo']].map(([n,name])=>'<option value="'+n+'" '+(n===distributionFirstWeekday?'selected':'')+'>'+name+'</option>').join('')+'</select></div>'+categoryLegend()+'<p class="muted base-cal-note">Mes de referencia de 31 días: muestra juntos los días fijos y las rutinas diarias y semanales. No aplica festivos ni fechas de inicio; las rutinas temporales muestran su intervalo y las fechas únicas o específicas llevan su fecha real. Las semanas alternas se cuentan desde la primera semana de referencia. Arrastra cualquier tarea arriba o abajo para ordenar el día. Solo las mensuales pueden pasar a otro día. Toca una tarea para editarla o el recuadro para ver el detalle.</p><div id="list">'+distributionGrid()+'</div>';
  if(baseView==='calendar')return toolbar+searchToolbar()+'<div class="toolbar base-calendar-toolbar"><button class="button small" data-action="base-prev-month" aria-label="Mes anterior">‹</button><h2>'+esc(monthText(baseCalendarMonth))+'</h2><button class="button small" data-action="base-next-month" aria-label="Mes siguiente">›</button><button class="button small" data-action="base-today">Hoy</button><input type="month" id="baseCalendarMonth" aria-label="Ir a mes" value="'+baseCalendarMonth+'"></div>'+categoryLegend()+'<p class="muted base-cal-note">Previsión de las tareas base activas según el calendario laboral. Para ver estados reales, entra en Mis tareas → Calendario.</p><div id="list">'+baseCalendarGrid()+'</div>';
  return toolbar+'<p class="note">Eliminar una tarea base detiene su repetición y retira sus pendientes. Las ejecuciones y el historial se conservan.</p>'+searchToolbar()+'<section class="panel"><div id="list">'+templateRows()+'</div></section>';
 }
@@ -235,46 +235,54 @@ function exportCSV(){const arr=sortTasks(reportTasks());const columns=['Activida
  const csvCell=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'};
  const rows=arr.map(t=>[t.title,t.category,person(t.assigneeId),t.period,C.displayDate(t.nominalDate),C.displayDate(t.dueDate),badge(t)[1],t.execution?.actor||'',C.displayDate(t.execution?.date),C.timeLabel(t.execution?.at),C.taskDelay(t,now(),extra()),t.review?.actor||'',C.timeLabel(t.review?.at),t.execution?.note||'']);const content='\ufeff'+[columns,...rows].map(row=>row.map(csvCell).join(';')).join('\r\n'),link=document.createElement('a'),url=URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'}));link.href=url;link.download='TaskControl_'+reportMonth+'_'+reportPeriod+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),5000)
 }
-// Drag-and-drop is restricted to active monthly bases in the nominal planning view.
+// All displayed cards may be ordered within their day; only monthly cards may cross days.
 let monthlyDrag=null,dropMark=null,ignoreDragClick=0,touchDrag=null;
 const canMoveMonthly=()=>admin()&&nav==='templates'&&baseView==='distribution'&&!busy&&!dlg.open;
-function dropPosition(target,y,id){
- const cell=target?.closest?.('.distribution-cell');if(!cell)return null;
- const card=target.closest('[data-monthly-drag]');
- if(card?.dataset.monthlyDrag===id)return {day:Number(cell.dataset.distributionDay),self:true,cell};
- let beforeId='',marker=null,after=false;
- if(card){const r=card.getBoundingClientRect();after=y>=r.top+r.height/2;let next=after?card.nextElementSibling:card;while(next&&!next.dataset.monthlyDrag)next=next.nextElementSibling;if(next?.dataset.monthlyDrag===id)next=next.nextElementSibling;beforeId=next?.dataset.monthlyDrag||'';marker=card}
- return {day:Number(cell.dataset.distributionDay),beforeId,cell,marker,after};
+function dropPosition(target,y,drag){
+ const cell=target?.closest?.('.distribution-cell');if(!cell||!drag)return null;
+ const day=Number(cell.dataset.distributionDay);
+ if(day!==drag.sourceDay&&drag.frequency!=='monthly')return null;
+ // Use the drop Y coordinate rather than the event target. Gaps and nested text are valid drop points.
+ const cards=[...cell.querySelectorAll('[data-reference-drag]')].filter(c=>c.dataset.referenceDrag!==drag.id);
+ const next=cards.find(c=>{const r=c.getBoundingClientRect();return y<r.top+r.height/2});
+ return {day,beforeId:next?.dataset.referenceDrag||'',cell,marker:next||cards.at(-1)||null,after:!next};
 }
 function clearDrop(){
  if(dropMark){dropMark.cell?.classList.remove('monthly-drop-target');dropMark.marker?.classList.remove('drop-before','drop-after');dropMark=null}
 }
-function showDrop(pos){clearDrop();if(!pos||pos.self)return;dropMark=pos;pos.cell.classList.add('monthly-drop-target');pos.marker?.classList.add(pos.after?'drop-after':'drop-before')}
+function showDrop(pos){clearDrop();if(!pos)return;dropMark=pos;pos.cell.classList.add('monthly-drop-target');pos.marker?.classList.add(pos.after?'drop-after':'drop-before')}
 function resetDrag(){clearDrop();monthlyDrag?.element?.classList.remove('is-dragging');monthlyDrag=null}
-async function moveMonthly(id,pos,expectedVersion){
- if(!pos||pos.self||!canMoveMonthly())return;
- const t=model.templates.find(t=>t.id===id);if(!t||t.frequency!=='monthly'||!t.active||t.archived)return;
+async function moveReference(d,pos){
+ if(!pos||!canMoveMonthly())return;
+ const {id,version:expectedVersion,sourceDay,firstWeekday}=d,t=model.templates.find(t=>t.id===id);
+ if(!t||!t.active||t.archived||pos.day!==sourceDay&&t.frequency!=='monthly')return;
  busy=true;
  try{
   if(mode==='demo'){
    const stored=JSON.parse(localStorage.getItem(DEKEY)||'null');if(stored)model=stored;
    const old=model.templates.find(x=>x.id===id);if(!old||(old.version||1)!==expectedVersion)throw Error('La tarea cambió; actualiza antes de moverla.');
-   const order=C.distributionReorder(model.distributionOrder||{},model.templates,id,pos.day,pos.beforeId);
-   const next=C.moveMonthlySchedule(old,pos.day,now(),model.tasks.filter(x=>x.templateId===id),extra());
-   model.distributionOrder=order;model.templates=model.templates.map(x=>x.id===id?next:x);demoSync();
-  }else{await backend.call('moveMonthlyTemplate',{id,day:pos.day,beforeId:pos.beforeId,version:expectedVersion});await refresh()}
-  distributionDay=pos.day;renderView();const saved=model.templates.find(x=>x.id===id);const deferred=saved&&C.monthlyDayFor(saved,C.monthKey(now()))!==pos.day;toast(Number(t.day)===pos.day?'Orden guardado.':deferred?'Día mensual cambiado al '+pos.day+'. Se aplica desde el próximo mes; se conserva el mes actual.':'Día mensual cambiado al '+pos.day+'. Las ejecuciones y vencidas se conservan.');
+   model.distributionOrder=C.referenceReorder(model.distributionOrder||{},model.templates,id,sourceDay,pos.day,pos.beforeId,firstWeekday);
+   if(sourceDay!==pos.day){const next=C.moveMonthlySchedule(old,pos.day,now(),model.tasks.filter(x=>x.templateId===id),extra());model.templates=model.templates.map(x=>x.id===id?next:x);demoSync()}else saveDemo();
+  }else{
+   await backend.call(sourceDay===pos.day?'reorderReferenceDay':'moveMonthlyTemplate',{id,sourceDay,day:pos.day,beforeId:pos.beforeId,version:expectedVersion,firstWeekday});await refresh();
+  }
+  distributionDay=pos.day;renderView();const saved=model.templates.find(x=>x.id===id);const deferred=saved&&C.monthlyDayFor(saved,C.monthKey(now()))!==pos.day;toast(sourceDay===pos.day?'Orden guardado.':deferred?'Día mensual cambiado al '+pos.day+'. Se aplica desde el próximo mes; se conserva el mes actual.':'Día mensual cambiado al '+pos.day+'. Las ejecuciones y vencidas se conservan.');
  }catch(err){toast(err.message||'No se pudo guardar el cambio.',true);if(mode==='cloud')await refresh().catch(()=>{});renderView()}finally{busy=false}
 }
-function beginMonthlyDrag(card){if(!canMoveMonthly()||!card)return false;const t=model.templates.find(x=>x.id===card.dataset.monthlyDrag);if(!t||t.frequency!=='monthly'||!t.active||t.archived)return false;monthlyDrag={id:t.id,version:t.version||1,element:card};card.classList.add('is-dragging');return true}
-document.addEventListener('dragstart',e=>{const card=e.target.closest?.('[data-monthly-drag]');if(!card)return;if(!beginMonthlyDrag(card)){e.preventDefault();return}if(e.dataTransfer){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',monthlyDrag.id)}});
-document.addEventListener('dragover',e=>{if(!monthlyDrag)return;const pos=dropPosition(e.target,e.clientY,monthlyDrag.id);if(pos){e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='move'}showDrop(pos)});
-document.addEventListener('drop',e=>{if(!monthlyDrag)return;const pos=dropPosition(e.target,e.clientY,monthlyDrag.id);if(!pos){resetDrag();return}e.preventDefault();const d=monthlyDrag;resetDrag();ignoreDragClick=Date.now()+350;moveMonthly(d.id,pos,d.version)});
+function beginMonthlyDrag(card){
+ if(!canMoveMonthly()||!card)return false;
+ const t=model.templates.find(x=>x.id===card.dataset.referenceDrag),cell=card.closest('.distribution-cell');
+ if(!t||!t.active||t.archived||!cell)return false;
+ monthlyDrag={id:t.id,frequency:t.frequency,version:t.version||1,sourceDay:Number(cell.dataset.distributionDay),firstWeekday:distributionFirstWeekday,element:card};
+ card.classList.add('is-dragging');return true;
+}
+document.addEventListener('dragstart',e=>{const card=e.target.closest?.('[data-reference-drag]');if(!card)return;if(!beginMonthlyDrag(card)){e.preventDefault();return}if(e.dataTransfer){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',monthlyDrag.id)}});
+document.addEventListener('dragover',e=>{if(!monthlyDrag)return;const pos=dropPosition(e.target,e.clientY,monthlyDrag);if(pos){e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='move'}else if(e.dataTransfer)e.dataTransfer.dropEffect='none';showDrop(pos)});
+document.addEventListener('drop',e=>{if(!monthlyDrag)return;const pos=dropPosition(e.target,e.clientY,monthlyDrag);if(!pos){resetDrag();return}e.preventDefault();const d=monthlyDrag;resetDrag();ignoreDragClick=Date.now()+350;moveReference(d,pos)});
 document.addEventListener('dragend',()=>{if(monthlyDrag)resetDrag()});
-// Long press for touch screens; ordinary quick taps and scrolling remain unchanged.
-document.addEventListener('touchstart',e=>{const card=e.target.closest?.('[data-monthly-drag]');if(!card||!canMoveMonthly()||e.touches.length!==1)return;const p=e.touches[0];touchDrag={card,x:p.clientX,y:p.clientY,active:false,timer:setTimeout(()=>{if(touchDrag?.card===card&&beginMonthlyDrag(card)){touchDrag.active=true;ignoreDragClick=Date.now()+1000}},380)}},{passive:true});
-document.addEventListener('touchmove',e=>{if(!touchDrag)return;const p=e.touches[0];if(!p)return;if(!touchDrag.active){if(Math.hypot(p.clientX-touchDrag.x,p.clientY-touchDrag.y)>10){clearTimeout(touchDrag.timer);touchDrag=null}return}if(e.cancelable)e.preventDefault();const target=document.elementFromPoint(p.clientX,p.clientY);showDrop(dropPosition(target,p.clientY,monthlyDrag.id));const scroller=monthlyDrag.element.closest('.base-calendar-scroll');if(scroller){const r=scroller.getBoundingClientRect();if(p.clientX<r.left+28)scroller.scrollLeft-=20;else if(p.clientX>r.right-28)scroller.scrollLeft+=20}if(p.clientY<70)window.scrollBy(0,-18);else if(p.clientY>window.innerHeight-70)window.scrollBy(0,18)},{passive:false});
-document.addEventListener('touchend',e=>{if(!touchDrag)return;clearTimeout(touchDrag.timer);const active=touchDrag.active;touchDrag=null;if(!active||!monthlyDrag)return;if(e.cancelable)e.preventDefault();const p=e.changedTouches[0],d=monthlyDrag,pos=p?dropPosition(document.elementFromPoint(p.clientX,p.clientY),p.clientY,d.id):null;resetDrag();ignoreDragClick=Date.now()+500;moveMonthly(d.id,pos,d.version)},{passive:false});
+document.addEventListener('touchstart',e=>{const card=e.target.closest?.('[data-reference-drag]');if(!card||!canMoveMonthly()||e.touches.length!==1)return;const p=e.touches[0];touchDrag={card,x:p.clientX,y:p.clientY,active:false,timer:setTimeout(()=>{if(touchDrag?.card===card&&beginMonthlyDrag(card)){touchDrag.active=true;ignoreDragClick=Date.now()+1000}},380)}},{passive:true});
+document.addEventListener('touchmove',e=>{if(!touchDrag)return;const p=e.touches[0];if(!p)return;if(!touchDrag.active){if(Math.hypot(p.clientX-touchDrag.x,p.clientY-touchDrag.y)>10){clearTimeout(touchDrag.timer);touchDrag=null}return}if(!monthlyDrag)return;if(e.cancelable)e.preventDefault();const target=document.elementFromPoint(p.clientX,p.clientY);showDrop(dropPosition(target,p.clientY,monthlyDrag));const scroller=monthlyDrag.element.closest('.base-calendar-scroll');if(scroller){const r=scroller.getBoundingClientRect();if(p.clientX<r.left+28)scroller.scrollLeft-=20;else if(p.clientX>r.right-28)scroller.scrollLeft+=20}if(p.clientY<70)window.scrollBy(0,-18);else if(p.clientY>window.innerHeight-70)window.scrollBy(0,18)},{passive:false});
+document.addEventListener('touchend',e=>{if(!touchDrag)return;clearTimeout(touchDrag.timer);const active=touchDrag.active;touchDrag=null;if(!active||!monthlyDrag)return;if(e.cancelable)e.preventDefault();const p=e.changedTouches[0],d=monthlyDrag,pos=p?dropPosition(document.elementFromPoint(p.clientX,p.clientY),p.clientY,d):null;resetDrag();ignoreDragClick=Date.now()+500;moveReference(d,pos)},{passive:false});
 document.addEventListener('touchcancel',()=>{if(touchDrag){clearTimeout(touchDrag.timer);touchDrag=null}resetDrag()});
 document.addEventListener('click',async e=>{
  if(Date.now()<ignoreDragClick&&e.target.closest?.('.distribution-calendar')){e.preventDefault();return}
