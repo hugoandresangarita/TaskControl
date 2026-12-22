@@ -1,5 +1,5 @@
-import * as C from './core.mjs';
-import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs';
+import * as C from './core.mjs?v=1.3';
+import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=1.3';
 export async function createSparkBackend(cfg,sdk=null){
  const ver='12.6.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
  const [fa,A,F]=sdk||await Promise.all([import(url+'app.js'),import(url+'auth.js'),import(url+'firestore.js')]);
@@ -18,6 +18,7 @@ export async function createSparkBackend(cfg,sdk=null){
    const ref=doc(bases,id),[snap,lock]=await Promise.all([tx.get(ref),tx.get(settings)]);
    if(!snap.exists()&&!updated) return;
    const old=snap.exists()?{...snap.data(),id}:null;
+   if(updated&&old?.archived)throw Error('La tarea base fue eliminada.');
    if(updated&&old&&updated.version!==(old.version||1)+1)throw Error('La tarea base cambió; vuelve a abrirla.');
    if(updated&&!old&&updated.version!==1)throw Error('Registro ya modificado.');
    const t=updated||old;
@@ -79,7 +80,7 @@ export async function createSparkBackend(cfg,sdk=null){
      const execution={actorId:a.id,actor:a.name,role:a.role,at:F.serverTimestamp(),note};
      tx.update(ref,{status:a.role==='admin'?'doneAdmin':old.reviewRequired?'awaitingReview':'doneWorker',execution,review:null});
     }else{
-     mustAdmin(a);if(data.action==='return'){const assigned=await tx.get(doc(members,old.assigneeId));if(!assigned.exists()||!assigned.data().active)throw Error('Reactiva al responsable antes de devolver la actividad.');tx.update(settings,{revision:(lock.data().revision||0)+1})}tx.set(ref,stamp(C.applyAction(old,data.action,a,Date.now(),note,config.extra||[])))
+     mustAdmin(a);if(data.action==='cancel')tx.update(settings,{revision:(lock.data().revision||0)+1});if(data.action==='return'){const assigned=await tx.get(doc(members,old.assigneeId));if(!assigned.exists()||!assigned.data().active)throw Error('Reactiva al responsable antes de devolver la actividad.');tx.update(settings,{revision:(lock.data().revision||0)+1})}tx.set(ref,stamp(C.applyAction(old,data.action,a,Date.now(),note,config.extra||[])))
     }
    });return {ok:true};
   }
@@ -99,6 +100,21 @@ export async function createSparkBackend(cfg,sdk=null){
     try{await F.setDoc(doc(members,user.uid),member)}catch(e){await A.deleteUser(user).catch(()=>{});throw e}
     return {member,created:true};
    }finally{await A.signOut(secondaryAuth).catch(()=>{});await fa.deleteApp(secondary)}
+  }
+  if(name==='archiveTemplate'){
+   const cfg=await cfgRead(),ref=doc(bases,data.id);
+   const known=rows(await rquery(F.query(tasks,F.where('templateId','==',data.id)))).filter(C.openTask);
+   if(known.length>450)throw Error('Hay más de 450 pendientes. Elimina algunas ocurrencias antes de eliminar la tarea base.');
+   await F.runTransaction(db,async tx=>{
+    const [snap,lock,m]=await Promise.all([tx.get(ref),tx.get(settings),tx.get(doc(members,actor.id))]);
+    if(!snap.exists()||!m.exists()||!m.data().active)throw Error('Tarea base o cuenta inexistente.');
+    if((lock.data().revision||0)!==(cfg.revision||0))throw Error('Las actividades cambiaron. Actualiza e intenta nuevamente.');
+    const a={...m.data(),id:m.id};mustAdmin(a);
+    const fresh=await Promise.all(known.map(t=>tx.get(doc(tasks,t.id))));
+    const plan=C.archiveTemplate({...snap.data(),id:snap.id},fresh.filter(d=>d.exists()).map(d=>hydrate({...d.data(),id:d.id},cfg.extra||[])),a,Date.now(),data.note);
+    tx.set(ref,plan.base);for(const t of plan.cancelled)tx.set(doc(tasks,t.id),stamp(t));
+    tx.update(settings,{revision:(lock.data().revision||0)+1});
+   });return {ok:true};
   }
   if(name==='saveTemplate'){
    const config=await cfgRead(),day=C.todayBogota(),cur=C.monthKey(day),last=config.generatedThrough&&config.generatedThrough>C.shiftMonth(cur,3)?config.generatedThrough:C.shiftMonth(cur,3);

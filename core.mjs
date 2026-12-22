@@ -31,7 +31,7 @@ export function previousWorkday(s,extra=[]){let i=0;while(!isWorkday(s,extra)){s
 export function nextWorkday(s,extra=[]){let i=0;while(!isWorkday(s,extra)){s=addDays(s,1);if(++i>370)throw Error('Calendario sin día laboral disponible')}return s}
 export function workDelay(due,end,extra=[]){if(!due||!end||end<=due)return 0;let n=0;for(let d=addDays(due,1);d<=end;d=addDays(d,1))if(isWorkday(d,extra))n++;return n}
 export function nominalDates(t,m){
- if(!t.active||t.startMonth&&m<t.startMonth)return [];
+ if(t.archived||!t.active||t.startMonth&&m<t.startMonth)return [];
  const [y,mo]=m.split('-').map(Number), n=daysInMonth(y,mo);
  if(t.frequency==='once')return monthKey(t.date||'')===m?[t.date]:[];
  if(t.frequency==='monthly')return [dateOf(m,Math.min(t.day,n))];
@@ -71,6 +71,7 @@ export function reconcileTemplate(t,months,existing,now,extra=[]){
    const old=map.get(id);
    if(old?.assigneeOverride){fresh.assigneeId=old.assigneeId;fresh.assigneeOverride=true}
    if(!old){changes.push(fresh);continue}
+   if(old.manualCancelled)continue;
    if((old.status==='pending'||old.status==='cancelled')&&old.dueDate>=now&&old.version!==fresh.version&&!old.history.some(x=>x.action==='completed')){
     changes.push({...fresh,history:[...old.history,{action:'templateUpdated',at:null,actor:'Sistema',...(old.assigneeId!==fresh.assigneeId?{fromAssigneeId:old.assigneeId,toAssigneeId:fresh.assigneeId,note:'Responsable actualizado en la tarea base'}:{})}]})
    }
@@ -83,10 +84,15 @@ export function applyAction(original,action,actor,ms,note='',extra=[]){
  const t=structuredClone(original),day=todayBogota(ms),admin=actor.role==='admin';
  if(actor.active===false)throw Error('Cuenta desactivada.');
  if(!admin&&actor.id!==t.assigneeId)throw Error('No tienes acceso a esta tarea.');
- if(!['complete','approve','return'].includes(action))throw Error('Acción no válida.');
+ if(!['complete','approve','return','cancel'].includes(action))throw Error('Acción no válida.');
  note=String(note||'').trim();if(note.length>3000)throw Error('Observación demasiado larga.');
  const evt={action:'',actorId:actor.id,actor:actor.name,at:ms,note};
- if(action==='complete'){
+ if(action==='cancel'){
+  if(!admin)throw Error('Solo el administrador puede eliminar actividades.');
+  if(!openTask(t))throw Error('Una actividad ejecutada o revisada no se puede eliminar.');
+  if(!note)throw Error('Indique el motivo de eliminación.');
+  t.status='cancelled';t.manualCancelled=true;evt.action='cancelled';
+ }else if(action==='complete'){
   if(!openTask(t))throw Error('La tarea ya fue ejecutada o no está disponible.');
   if(t.dueDate>day)throw Error('Esta tarea aún no está programada para hoy.');
   t.execution={actorId:actor.id,actor:actor.name,role:actor.role,at:ms,date:day,delayDays:workDelay(t.dueDate,day,extra),note};
@@ -99,6 +105,14 @@ export function applyAction(original,action,actor,ms,note='',extra=[]){
   else{t.status='returned';t.review=null;t.execution=null;evt.action='returned'}
  }
  t.history.push(evt);return t;
+}
+export function archiveTemplate(template,tasks,actor,ms,note){
+ if(actor.role!=='admin'||actor.active===false)throw Error('Solo el administrador puede eliminar tareas base.');
+ if(!template||template.archived)throw Error('Tarea base inexistente o ya eliminada.');
+ note=String(note||'').trim();if(!note||note.length>3000)throw Error('Indique el motivo de eliminación (máximo 3000 caracteres).');
+ const base={...template,active:false,archived:true,archivedAt:ms,archivedBy:actor.id,archiveNote:note,version:(template.version||1)+1};
+ const cancelled=tasks.filter(t=>t.templateId===template.id&&openTask(t)).map(t=>applyAction(t,'cancel',actor,ms,note));
+ return {base,cancelled};
 }
 export function summary(tasks,now,extra=[]){
  let total=0,ontime=0,late=0,admin=0,pending=0,overdue=0,review=0,future=0;

@@ -27,3 +27,20 @@
 @media(max-width:1050px){.member-row{grid-template-columns:minmax(160px,1fr) minmax(115px,.8fr) minmax(100px,.7fr);gap:8px}.member-actions{grid-column:1/-1;justify-content:flex-end}}
 @media(max-width:720px){.member-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.member-stats .stat:last-child{grid-column:1/-1}.member-row{grid-template-columns:1fr 1fr;padding:12px;gap:12px}.member-identity{grid-column:1/-1}.member-row .member-actions{grid-column:1/-1;justify-content:flex-start}.member-row>div>strong{font-size:13px}.reminder-row{grid-template-columns:24px 1fr;padding:13px;gap:9px}.reminder-icon{width:24px;height:24px}.reminder-row .member-actions{grid-column:2;justify-content:flex-start}.member-reminder-summary,.push-setting{align-items:flex-start;flex-direction:column;gap:9px}.nav-count{margin-left:3px;padding:1px 4px;font-size:9px}.mobile-nav button{min-width:54px}.form-grid{grid-template-columns:1fr 1fr}.form-grid .field{min-width:0}.form-grid input,.form-grid select{width:100%}}
 @media(max-width:360px){.form-grid{grid-template-columns:1fr}}
+
+/* V1.3 – calendar and task retirement */
+.hero-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.template-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.task-view-switch{align-items:center}
+.calendar-title{gap:7px;flex-wrap:wrap;justify-content:flex-start}
+.calendar-title h2{flex:1;text-align:center;min-width:110px}
+.calendar-title input{border:1px solid var(--line);border-radius:8px;padding:6px;max-width:150px;font:inherit;font-size:12px}
+.cal-legend{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 12px}
+.day-cell{min-height:142px;min-width:0;overflow:hidden;gap:4px}
+.cal-entry{width:100%;max-width:100%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;border-radius:4px;font-size:10px;padding:3px 4px;background:#eef1ed;color:#56645c;border-left:2px solid #7d9183}
+.cal-entry.red{background:#fceae6;color:#9f3530;border-color:#bb4e45}
+.cal-entry.green{background:#dceee5;color:#22654d;border-color:#398866}
+.cal-entry.amber{background:#fbefd8;color:#915f18;border-color:#c99534}
+.cal-entry.blue{background:#e4edf9;color:#42618b;border-color:#6489b5}
+.cal-more{font-size:10px;color:#65796e}
+@media(max-width:720px){.hero-actions{justify-content:flex-start}.hero-actions .button{margin-top:8px}.calendar-title input{max-width:110px}.calendar .day-cell{min-height:107px}.cal-entry{font-size:9px;padding:2px 1px}.cal-entry:nth-of-type(n+4){display:none}.calendar .cal-more{font-size:9px}.template-actions{flex-wrap:wrap}.task-row .task-actions{max-width:170px}.task-row .task-actions .button{padding:6px 7px}}
