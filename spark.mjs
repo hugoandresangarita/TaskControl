@@ -1,7 +1,7 @@
-import * as C from './core.mjs?v=2.8';
-import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=2.8';
+import * as C from './core.mjs?v=3.0';
+import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=3.0';
 export async function createSparkBackend(cfg,sdk=null){
- const ver='12.8.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
+ const ver='12.9.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
  const [fa,A,F]=sdk||await Promise.all([import(url+'app.js'),import(url+'auth.js'),import(url+'firestore.js')]);
  const app=fa.initializeApp(cfg),auth=A.getAuth(app),db=F.getFirestore(app);
  const root=F.doc(db,'companies','main'),members=F.collection(root,'members'),bases=F.collection(root,'templates'),tasks=F.collection(root,'tasks'),notices=F.collection(root,'workerNotices'),settings=F.doc(root,'config','settings');
@@ -152,8 +152,15 @@ export async function createSparkBackend(cfg,sdk=null){
     if(data.action==='complete'){
      if(!C.openTask(old))throw Error('Actividad no disponible.');
      if(a.role!=='admin'&&old.assigneeId!==a.id)throw Error('Actividad ajena.');
-     const execution={actorId:a.id,actor:a.name,role:a.role,at:F.serverTimestamp(),note};
+     const execution={actorId:a.id,actor:a.name,role:a.role,at:F.serverTimestamp(),note,...(old.status==='returned'?{previousStatus:'returned'}:{})};
      tx.update(ref,{status:a.role==='admin'?'doneAdmin':old.reviewRequired?'awaitingReview':'doneWorker',execution,review:null});
+    }else if(data.action==='undo'){
+     const raw=s.data(),next=C.applyAction(old,'undo',a,Date.now(),note,config.extra||[]);
+     const event={...next.history.at(-1),execution:raw.execution};
+     tx.update(ref,{status:C.undoStatus(raw),execution:null,review:null,history:[...(raw.history||[]),event]});
+    }else if(data.action==='postpone'){
+     const raw=s.data(),next=C.postponeTask(old,a,Date.now(),data.date,note,config.extra||[]);
+     tx.update(ref,{postponedTo:next.postponedTo,history:[...(raw.history||[]),next.history.at(-1)]});
     }else{
      mustAdmin(a);if(data.action==='cancel')tx.update(settings,{revision:(lock.data().revision||0)+1});if(data.action==='return'){const assigned=await tx.get(doc(members,old.assigneeId));if(!assigned.exists()||!assigned.data().active)throw Error('Reactiva al responsable antes de devolver la actividad.');tx.update(settings,{revision:(lock.data().revision||0)+1})}tx.set(ref,stamp(C.applyAction(old,data.action,a,Date.now(),note,config.extra||[])))
     }

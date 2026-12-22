@@ -1,0 +1,10 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Actualizar TaskControl Pro V3.0</title><style>body{font:16px system-ui,sans-serif;background:#f4f6f4;color:#193b30;max-width:560px;margin:12vh auto;padding:20px}main{background:white;border-radius:14px;padding:28px;border:1px solid #dce3dc}button{background:#1c624c;color:white;border:0;border-radius:8px;padding:14px 22px;font:inherit;cursor:pointer}p{line-height:1.5}</style></head><body><main><h1>Actualizar a V3.0</h1><p>Si TaskControl todavía muestra una versión anterior, pulsa el botón para retirar la caché de los archivos de la aplicación. Se conservarán la sesión y los datos.</p><button id="update">Actualizar TaskControl</button><p id="status" role="status"></p></main><script>
+document.getElementById('update').onclick=async()=>{
+ const b=document.getElementById('update'),s=document.getElementById('status');b.disabled=true;s.textContent='Actualizando archivos…';
+ try{const scope=new URL('./',location.href).href;
+ if('serviceWorker' in navigator){for(const r of await navigator.serviceWorker.getRegistrations())if(r.scope===scope)await r.unregister()}
+ if('caches' in window){for(const key of await caches.keys())if(key.startsWith('taskcontrol-shell-'))await caches.delete(key)}
+ location.replace('./?v=3.0&actualizado='+Date.now())
+ }catch(e){s.textContent='No fue posible retirar toda la caché. Cierra otras pestañas de TaskControl e inténtalo de nuevo.';b.disabled=false}
+};
+</script></body></html>

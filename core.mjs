@@ -101,7 +101,7 @@ export function moveMonthlySchedule(t,day,now,existing=[],extra=[]){
  if(Number(t.day)===day)return t;
  const current=monthKey(now),prev=shiftMonth(current,-1),oldDay=monthlyDayFor(t,current);
  const oldNominal=nominalDates(t,current,extra)[0],candidate={...t,day,monthlyDayHistory:[]},newNominal=nominalDates(candidate,current,extra)[0];
- const immutable=existing.some(x=>x.period===current&&(x.manualCancelled||x.status!=='cancelled'&&(x.status!=='pending'||x.dueDate<now||x.history?.some(h=>h.action==='completed'))));
+ const immutable=existing.some(x=>x.period===current&&(x.manualCancelled||x.status!=='cancelled'&&(x.status!=='pending'||x.dueDate<now||x.history?.some(h=>['completed','undone','postponed'].includes(h.action)))));
  const defer=immutable||!!(oldNominal&&!newNominal)||!!(oldNominal&&plannedDueDate(t,oldNominal,extra)<now)||!!(newNominal&&plannedDueDate(candidate,newNominal,extra)<now)||(t.monthlyDayHistory||[]).some(h=>h.through>=current);
  const through=defer?current:prev,history=[...(t.monthlyDayHistory||[])];
  if(!history.length||history.at(-1).through<through)history.push({through,day:through===current?oldDay:t.day});
@@ -198,7 +198,18 @@ export function matchesCalendarStatus(t,selected,now,extra=[]){
 export const openTask=t=>t.status==='pending'||t.status==='returned';
 export const canReturnUnreviewed=t=>t.status==='doneWorker'&&!t.reviewRequired&&!t.review&&t.execution?.role==='worker';
 export function executedEarly(t){return !!t.execution?.date&&t.execution.date<t.dueDate}
-export function effectiveDate(t,now,extra=[]){return openTask(t)&&t.dueDate<now?nextWorkday(now,extra):t.dueDate}
+export const attentionDate=t=>openTask(t)&&validDate(t.postponedTo)&&t.postponedTo>t.dueDate?t.postponedTo:t.dueDate;
+export function effectiveDate(t,now,extra=[]){const d=attentionDate(t);return openTask(t)&&d<now?nextWorkday(now,extra):d}
+export const canUndoExecution=(t,a)=>!!t&&a?.active!==false&&a?.role==='worker'&&a.id===t.assigneeId&&t.execution?.actorId===a.id&&t.execution?.role==='worker'&&!t.review&&['awaitingReview','doneWorker'].includes(t.status);
+export function undoStatus(t){return t.execution?.previousStatus==='returned'||(!t.execution?.previousStatus&&t.history?.at(-1)?.action==='returned')?'returned':'pending'}
+export const canPostpone=(t,a)=>!!t&&!!a&&a.active!==false&&openTask(t)&&(a.role==='admin'||a.role==='worker'&&a.id===t.assigneeId);
+export function postponeTask(original,a,ms,date,note='',extra=[]){
+ if(!canPostpone(original,a))throw Error('No puedes posfechar esta actividad.');
+ const day=todayBogota(ms);if(!validDate(date)||date<=day||date<=original.dueDate||!isWorkday(date,extra))throw Error('Elige un día hábil posterior a hoy y al vencimiento original.');
+ if(date===original.postponedTo)throw Error('La actividad ya está posfechada para ese día.');
+ note=String(note||'').trim();if(!note||note.length>3000)throw Error('Indica el motivo (máximo 3000 caracteres).');
+ return {...structuredClone(original),postponedTo:date,history:[...(original.history||[]),{action:'postponed',actorId:a.id,actor:a.name,at:ms,note,from:attentionDate(original),to:date}]};
+}
 export function taskDelay(t,now,extra=[]){return openTask(t)?workDelay(t.dueDate,now,extra):t.execution?.delayDays||0}
 export function validateTemplate(raw,assignees,now,id,version=1){
  const title=String(raw.title||'').trim(),description=String(raw.description||'').trim(),frequency=raw.frequency,day=Number(raw.day),date=String(raw.date||''),weekdays=[...new Set((Array.isArray(raw.weekdays)?raw.weekdays:[]).map(Number))].sort();
@@ -250,7 +261,7 @@ export function configureTemplateStart(value,raw,old,now){
 // Executed/reviewed/returned and manually cancelled tasks are deliberately untouched.
 export function startBoundaryCorrection(base,task,extra=[]){
  const start=templateStartBoundary(base);
- if(base.workerOwned||!start||task.templateId!==base.id||task.status!=='pending'||task.manualCancelled||task.execution||(task.history||[]).some(e=>e.action==='completed'||e.execution))return null;
+ if(base.workerOwned||!start||task.templateId!==base.id||task.status!=='pending'||task.manualCancelled||task.execution||(task.history||[]).some(e=>['completed','undone','postponed'].includes(e.action)||e.execution))return null;
  if(validDate(task.nominalDate)&&task.nominalDate<start)return {...task,status:'cancelled',history:[...(task.history||[]),{action:'cancelled',at:null,actor:'Sistema',note:'Retirada automática: fecha anterior al inicio de la tarea base ('+displayDate(start)+').'}]};
  if(validDate(task.nominalDate)&&validDate(task.dueDate)&&task.nominalDate>=start&&task.dueDate<start){
   const due=plannedDueDate(base,task.nominalDate,extra);
@@ -270,7 +281,7 @@ export function matchesTaskList(t,filter,day,extra=[],dates={}){
  const {month='',from='',to=''}=dates;
  if(month&&(t.period||monthKey(t.nominalDate||t.dueDate))!==month)return false;
  if(from&&t.dueDate<from||to&&t.dueDate>to||from&&to&&from>to)return false;
- return filter==='all'?openTask(t)&&t.dueDate<=day:filter==='late'?openTask(t)&&taskDelay(t,day,extra)>0:filter==='future'?openTask(t)&&t.dueDate>day:filter==='returned'?t.status==='returned':filter==='review'?t.status==='awaitingReview':filter==='done'?['doneWorker','doneAdmin'].includes(t.status):filter==='doneWorker'?t.status==='doneWorker':true;
+ return filter==='all'?openTask(t)&&attentionDate(t)<=day:filter==='late'?openTask(t)&&taskDelay(t,day,extra)>0:filter==='future'?openTask(t)&&attentionDate(t)>day:filter==='returned'?t.status==='returned':filter==='review'?t.status==='awaitingReview':filter==='done'?['doneWorker','doneAdmin'].includes(t.status):filter==='doneWorker'?t.status==='doneWorker':true;
 }
 export function reconcileTemplate(t,months,existing,now,extra=[]){
  const initial=existing.map(x=>repairOpenTask(t,x,extra));
@@ -284,11 +295,11 @@ export function reconcileTemplate(t,months,existing,now,extra=[]){
    if(old?.assigneeOverride){fresh.assigneeId=old.assigneeId;fresh.assigneeOverride=true}
    if(!old){if(!t.workerOwned||!t.scheduleEffectiveDate||fresh.dueDate>=t.scheduleEffectiveDate)changes.push(fresh);continue}
    if(old.manualCancelled)continue;
-   if((old.status==='pending'||old.status==='cancelled')&&(t.workerOwned?old.dueDate>now:old.dueDate>=now)&&old.version!==fresh.version&&!old.history.some(x=>x.action==='completed')){
+   if((old.status==='pending'||old.status==='cancelled')&&(t.workerOwned?old.dueDate>now:old.dueDate>=now)&&old.version!==fresh.version&&!old.history.some(x=>['completed','undone','postponed'].includes(x.action))){
     changes.push({...fresh,history:[...old.history,{action:'templateUpdated',at:null,actor:'Sistema',...(old.assigneeId!==fresh.assigneeId?{fromAssigneeId:old.assigneeId,toAssigneeId:fresh.assigneeId,note:'Responsable actualizado en la tarea base'}:{})}]})
    }
   }
-  for(const old of existing)if(old.period===month&&!expected.has(old.id)&&old.status==='pending'&&(t.workerOwned?old.dueDate>now:old.dueDate>=now)&&!old.history.some(x=>x.action==='completed'))changes.push({...old,status:'cancelled',history:[...old.history,{action:'cancelled',at:null,actor:'Sistema'}]});
+  for(const old of existing)if(old.period===month&&!expected.has(old.id)&&old.status==='pending'&&(t.workerOwned?old.dueDate>now:old.dueDate>=now)&&!old.history.some(x=>['completed','undone','postponed'].includes(x.action)))changes.push({...old,status:'cancelled',history:[...old.history,{action:'cancelled',at:null,actor:'Sistema'}]});
  }
  return [...new Map(changes.map(x=>[x.id,x])).values()];
 }
@@ -296,17 +307,20 @@ export function applyAction(original,action,actor,ms,note='',extra=[]){
  const t=structuredClone(original),day=todayBogota(ms),admin=actor.role==='admin';
  if(actor.active===false)throw Error('Cuenta desactivada.');
  if(!admin&&actor.id!==t.assigneeId)throw Error('No tienes acceso a esta tarea.');
- if(!['complete','approve','return','cancel'].includes(action))throw Error('Acción no válida.');
+ if(!['complete','approve','return','cancel','undo'].includes(action))throw Error('Acción no válida.');
  note=String(note||'').trim();if(note.length>3000)throw Error('Observación demasiado larga.');
  const evt={action:'',actorId:actor.id,actor:actor.name,at:ms,note};
- if(action==='cancel'){
+ if(action==='undo'){
+  if(!canUndoExecution(t,actor))throw Error('Solo puedes desmarcar tu propia ejecución sin aprobación.');
+  evt.action='undone';evt.execution={...t.execution};evt.note=note||'Marcación por error';t.status=undoStatus(t);t.execution=null;t.review=null;
+ }else if(action==='cancel'){
   if(!admin)throw Error('Solo el administrador puede eliminar actividades.');
   if(!openTask(t))throw Error('Una actividad ejecutada o revisada no se puede eliminar.');
   if(!note)throw Error('Indique el motivo de eliminación.');
   t.status='cancelled';t.manualCancelled=true;evt.action='cancelled';
  }else if(action==='complete'){
   if(!openTask(t))throw Error('La tarea ya fue ejecutada o no está disponible.');
-  t.execution={actorId:actor.id,actor:actor.name,role:actor.role,at:ms,date:day,delayDays:workDelay(t.dueDate,day,extra),note};
+  t.execution={actorId:actor.id,actor:actor.name,role:actor.role,at:ms,date:day,delayDays:workDelay(t.dueDate,day,extra),note,...(t.status==='returned'?{previousStatus:'returned'}:{})};
   t.review=null;t.status=admin?'doneAdmin':t.reviewRequired?'awaitingReview':'doneWorker';evt.action='completed';evt.execution={...t.execution};
  }else{
   if(!admin)throw Error('Solo el administrador puede revisar.');
@@ -372,8 +386,10 @@ export function reminderSummary(member,tasks,day,extra=[]){
   if(member.role!=='admin'&&t.assigneeId!==member.id)continue;
   if(t.status==='awaitingReview'){if(settings.review&&member.role==='admin')counts.review++;continue}
   if(!openTask(t))continue;
+  if(t.postponedTo&&attentionDate(t)>day)continue;
   if(t.dueDate===day&&settings.due)counts.due++;
   else if(t.dueDate<day&&settings.overdue)counts.overdue++;
+  else if(t.postponedTo===day&&settings.due)counts.due++;
   else if(t.dueDate>day&&settings.upcoming&&workDelay(day,t.dueDate,extra)<=settings.leadDays)counts.upcoming++;
  }
  return counts;
@@ -410,15 +426,11 @@ export function blockingAssignments(memberId,templates,tasks){
 
 // Spark: worker completion uses the verified server timestamp, not a user-provided date.
 export function hydrateTask(raw,extra=[]){
- const t={...raw,history:[...(raw.history||[])]};
- if(t.execution){
-  const e={...t.execution},at=typeof e.at==='number'?e.at:e.at?.toMillis?.();
-  if(Number.isFinite(at)){
-   e.at=at;e.date=e.date||todayBogota(at);e.delayDays=Number.isInteger(e.delayDays)?e.delayDays:workDelay(t.dueDate,e.date,t.calendarExtra||extra);t.execution=e;
-   if(!t.history.some(h=>h.action==='completed'&&h.execution?.at===at&&h.actorId===e.actorId))
-    t.history.push({action:'completed',actorId:e.actorId,actor:e.actor,at,note:e.note||'',execution:{...e}});
-  }
- }
+ const t={...raw,history:[]};
+ const normalize=e=>{if(!e)return e;const at=typeof e.at==='number'?e.at:e.at?.toMillis?.();if(!Number.isFinite(at))return e;const date=e.date||todayBogota(at);return {...e,at,date,delayDays:Number.isInteger(e.delayDays)?e.delayDays:workDelay(t.dueDate,date,t.calendarExtra||extra)}};
+ const addCompletion=e=>{if(e&&Number.isFinite(e.at)&&!t.history.some(h=>h.action==='completed'&&h.execution?.at===e.at&&h.actorId===e.actorId))t.history.push({action:'completed',actorId:e.actorId,actor:e.actor,at:e.at,note:e.note||'',execution:{...e}})};
+ for(const h of raw.history||[]){const e=h.execution?normalize(h.execution):null;if(h.action==='undone')addCompletion(e);t.history.push(e?{...h,execution:e}:h)}
+ if(t.execution){t.execution=normalize(t.execution);addCompletion(t.execution)}
  return t;
 }
 export const dueStartMs=day=>Date.parse(day+'T00:00:00-05:00');
