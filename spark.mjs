@@ -1,5 +1,5 @@
-import * as C from './core.mjs?v=2.4';
-import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=2.4';
+import * as C from './core.mjs?v=2.6';
+import {nativeAvailable,enableLocal,disableLocal,syncLocal,localEnabled} from './native-reminders.mjs?v=2.6';
 export async function createSparkBackend(cfg,sdk=null){
  const ver='12.6.0',url='https://www.gstatic.com/firebasejs/'+ver+'/firebase-';
  const [fa,A,F]=sdk||await Promise.all([import(url+'app.js'),import(url+'auth.js'),import(url+'firestore.js')]);
@@ -150,7 +150,7 @@ export async function createSparkBackend(cfg,sdk=null){
     const a={...m.data(),id:m.id},old=hydrate({...s.data(),id:s.id},config.extra||[]),note=String(data.note||'').trim();
     if(note.length>3000)throw Error('Observación demasiado larga.');
     if(data.action==='complete'){
-     if(!C.openTask(old)||old.dueDate>C.todayBogota())throw Error('Actividad no disponible.');
+     if(!C.openTask(old))throw Error('Actividad no disponible.');
      if(a.role!=='admin'&&old.assigneeId!==a.id)throw Error('Actividad ajena.');
      const execution={actorId:a.id,actor:a.name,role:a.role,at:F.serverTimestamp(),note};
      tx.update(ref,{status:a.role==='admin'?'doneAdmin':old.reviewRequired?'awaitingReview':'doneWorker',execution,review:null});

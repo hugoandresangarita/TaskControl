@@ -192,3 +192,8 @@
 .supervision-notice .task-title{margin-top:8px}
 @media(max-width:600px){.supervision-notice{align-items:flex-start;flex-direction:column}.supervision-notice .task-actions{align-items:flex-start}}
 .notice-seen{background:transparent;border-color:#e4e7e4}
+
+/* V2.6: readable instructions only inside task dialogs. */
+#dialog .task-instructions{margin:14px 0;padding:14px 16px;border:1px solid #dbe5df;border-radius:10px;background:#f5f8f5}
+#dialog .task-instructions h3{margin:0 0 7px;font-size:14px;font-weight:700;color:#244d39}
+#dialog .task-instructions-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.5;margin:0}

@@ -196,6 +196,8 @@ export function matchesCalendarStatus(t,selected,now,extra=[]){
  return t.status!=='cancelled'&&(!selected?.length||selected.includes(calendarStatusKey(t,now,extra)));
 }
 export const openTask=t=>t.status==='pending'||t.status==='returned';
+export const canReturnUnreviewed=t=>t.status==='doneWorker'&&!t.reviewRequired&&!t.review&&t.execution?.role==='worker';
+export function executedEarly(t){return !!t.execution?.date&&t.execution.date<t.dueDate}
 export function effectiveDate(t,now,extra=[]){return openTask(t)&&t.dueDate<now?nextWorkday(now,extra):t.dueDate}
 export function taskDelay(t,now,extra=[]){return openTask(t)?workDelay(t.dueDate,now,extra):t.execution?.delayDays||0}
 export function validateTemplate(raw,assignees,now,id,version=1){
@@ -290,12 +292,11 @@ export function applyAction(original,action,actor,ms,note='',extra=[]){
   t.status='cancelled';t.manualCancelled=true;evt.action='cancelled';
  }else if(action==='complete'){
   if(!openTask(t))throw Error('La tarea ya fue ejecutada o no está disponible.');
-  if(t.dueDate>day)throw Error('Esta tarea aún no está programada para hoy.');
   t.execution={actorId:actor.id,actor:actor.name,role:actor.role,at:ms,date:day,delayDays:workDelay(t.dueDate,day,extra),note};
   t.review=null;t.status=admin?'doneAdmin':t.reviewRequired?'awaitingReview':'doneWorker';evt.action='completed';evt.execution={...t.execution};
  }else{
   if(!admin)throw Error('Solo el administrador puede revisar.');
-  if(t.status!=='awaitingReview')throw Error('La tarea no espera revisión.');
+  if(t.status!=='awaitingReview'&&!(action==='return'&&canReturnUnreviewed(t)))throw Error('La tarea no admite esta revisión o devolución.');
   if(action==='return'&&!note)throw Error('Indique el motivo de devolución.');
   if(action==='approve'){t.status='doneWorker';t.review={actorId:actor.id,actor:actor.name,at:ms,note};evt.action='approved'}
   else{t.status='returned';t.review=null;t.execution=null;evt.action='returned'}
